@@ -46,6 +46,73 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **Bare `ash`, `ash scan` with no subject, `--source-dir`, a workspace scan with no
+  subject, the top-level results commands and `ash build-image` are deprecated and will
+  be removed in ASH v4.0.** Each still runs the same command and prints one line to
+  stderr (stdout and the exit code are unchanged) that names its replacement. Bare
+  `ash` and `ash scan` print none when an image option (`--image`, `--image-archive`,
+  `--image-layout`) or `--source-git` names the scan: an image or a clone is a subject
+  of its own, and `ash scan fs <path>` would scan a directory instead. A scan moves
+  under a subject. A directory scan becomes `ash scan fs [PATH]`:
+  `ash scan --source-dir X` becomes `ash scan fs X` (in a `--cli-json-input`
+  document, the `path` key in place of `source_dir`), and `ash --mode container ...`
+  becomes `ash scan fs . --mode container ...`. A workspace scan becomes
+  `ash scan workspace FILE`: `ash --workspace FILE` and `ash scan --workspace FILE`
+  move to it, and `--workspace-config`, `--allow-missing-projects` and `--dry-run` go
+  with them. The commands that read saved results move under `ash results`:
+  `ash report`, `ash merge` and `ash inspect` become `ash results report`,
+  `ash results merge` and `ash results inspect`, with the same options.
+  `ash results diff` and `ash results trend` are new in this release and have no
+  top-level spelling. `ash build-image` becomes `ash container build`. The moved
+  commands are hidden from the root `--help`. `--scanners` and `ASH_SCANNERS` are
+  deprecated too: `--only-scanners` states the whole scanner selection, and
+  `--add-scanners` adds scanners to the default set of `--mode precommit`, or to the
+  operator's `default_scanners.only`; with neither, the scanners it names are the whole
+  selection. `--scanners` keeps its behavior and prints one `DeprecationWarning:` line
+  to stderr, which names no removal release.
+  Check `ash-args`, `ASH_SCAN_EXTRA_ARGS` and similar pass-through settings, which are
+  not rewritten for you. The page
+  [Move to the scan subjects](docs/content/how-to/migrate-to-scan-subjects.md) lists
+  each old spelling with the line it prints.
+  `./ash` accepts `scan fs <path>` and reads the path as the directory to mount (a
+  second path is refused). `Invoke-ASH` takes the directory as `-SourceDir`, and refuses
+  a path after `scan fs`. A workspace scan does not run through either wrapper: they
+  refuse `scan workspace FILE`, `--workspace` and `--workspace-config` with exit 3 and
+  name `ash scan workspace FILE --mode container`. They refuse `scan fs --archive FILE`
+  with exit 3 as well and name the Python CLI, which reads the archive.
+
+  `ASH_SOURCE_DIR`, `ASH_WORKSPACE` and `ASH_WORKSPACE_CONFIG` are deprecated as the
+  way to name what a scan subject scans. A scan that reads one of them because no
+  argument names the same thing prints one line to stderr that gives the replacement
+  (`ash scan fs <path>`, `ash scan workspace <file>`, `--workspace-config <path>`), and
+  ASH v4.0 stops reading them for that. A scan that was given the argument prints
+  nothing, and neither does a form with no subject, whose own line already names the
+  subject. `ash config` still reads `ASH_SOURCE_DIR`. A directory scan that `./ash` or
+  `Invoke-ASH` starts passes the scan inside the container `/src` as its path argument
+  in place of the variable, so it prints no line for it; a scan of a clone, an image or
+  a `--cli-json-input` document still sets the variable. A scan that names a
+  `--cli-json-input` document prints no line for the variable either, because `./ash`
+  and `Invoke-ASH` cannot add a path beside a document, which may name a clone or an
+  image; `ash scan fs` with only the variable and no document still prints the line.
+- **A 3.8 `ash` cannot drive a 3.9 image, or the reverse.** The command ASH runs inside
+  its container (container mode) and inside a Nix shell (nix mode) is now `ash scan fs`
+  (`ash scan workspace` for a workspace scan), which a 3.8 `ash` does not parse, so
+  `--ash-revision-to-install` and a published image must come from the same release line
+  as the `ash` that starts them. A container scan whose `--ash-revision-to-install` is a
+  release tag before v3.9.0 is refused with exit code 3 before the image is built; a build
+  with `--no-run` still takes it. An image built from another revision that rejects the
+  command ends at exit 3 with a message that names the `--ash-revision-to-install` it was
+  built from. ASH's own callers keep working when you pin an ASH
+  before 3.9: the reusable scan workflow, the CDK stacks and constructs, the Terraform
+  executor and CodeCommit gate modules, the Homebrew formula test and the CodeBuild
+  example ask the installed ASH whether it has `ash scan fs`, `ash results merge` and
+  `ash results report`, and run the older spelling when it does not. A pre-commit hook
+  runs the ASH of its `rev:` and takes its definition from that revision, so the
+  published hooks, which run `ashv3 scan fs`, apply once `rev:` is 3.9 or later; an
+  older `rev:` keeps its own hook definitions.
+
 ### Behavior changes
 
 - **`ash merge` records the merged run in the scan history.** With
@@ -66,8 +133,8 @@
   `.ash.yaml` entries now do.
 - **`.ash.yaml` at the project root is the canonical config file.** A scan reads it
   before any other config source, and `ash config init`, `ash config wizard` and
-  `ash inspect findings` create it when no config exists (they wrote `.ashrc.yaml`
-  before). Every location that worked before still loads: `.ash/.ash.yaml`, `.ash.yml`,
+  `ash results inspect findings` create it when no config exists (they wrote
+  `.ashrc.yaml` before). Every location that worked before still loads: `.ash/.ash.yaml`, `.ash.yml`,
   `ash.yaml` and the other names of the old list, each also under `.ash/`, and the
   `ashrc` names. A scan that reads one of them prints one warning that names the file
   as deprecated and gives the path to move it to, and ASH 4.0 stops reading them. When
@@ -87,6 +154,92 @@
   baseline or a suppression keyed by that id needs refreshing. A suppression written
   against the config file's path and lines is not affected. A result that has a line in
   the generated script with no sidecar row is unchanged.
+- **ASH's own callers use the new spellings.** The published pre-commit hooks (`ash`,
+  `ash-simple-scan` and `ash-full-scan`) run `ashv3 scan fs`, and the container image's
+  default command is `ash scan fs`, so `docker run <image>` still scans the working
+  directory and prints no deprecation line. The reusable scan workflow, the CDK stacks
+  and constructs, the Terraform executor and CodeCommit gate modules, the Homebrew
+  formula test and the CodeBuild example ask the installed ASH which spelling it takes
+  and run the older one when it lacks the new one. With ASH 3.9 or later the new
+  spellings run and no deprecation line is printed. The default pins stay at v3.8.0 (the
+  construct's ASH ref and the stacks' `AshVersion`), and older `AshVersion`,
+  `ash_version` and `RELEASE_TAG` values keep working. A spelling check that gets no
+  answer ends the step with status 70, which ASH never gives, and prints the last 20
+  lines of its output.
+- **The CodeCommit gates bound the spelling check at 120 seconds, refuse the scan when it
+  cannot start, and log the spelling they chose on every scan.** With ASH 3.9 or later
+  both gates pass the cloned repository as the `fs` path. The Terraform gate puts it
+  ahead of `ASH_SCAN_EXTRA_ARGS` (the module's `ash_scan_extra_args`), so a bare word
+  there is now refused as a second path instead of becoming the scanned directory. With
+  an older ASH both gates keep `--source-dir`.
+- **The reusable scan workflow refuses an `ash-args` option that takes a value and has
+  none after it**, such as a trailing `--source-dir`, with an error that names its
+  position. A `--source-dir` in `ash-args` still names the directory scanned.
+- **The reusable scan workflow refuses `--cli-json-input` in `ash-args`**, whether its
+  value follows a space or an equals sign, with an error that names its position. The
+  step checks `ash-args` word by word and cannot see what a document of parameters sets,
+  so write those options as words of `ash-args`.
+- **The reusable scan workflow runs `ash scan workspace`, `ash scan image` or
+  `ash scan git` when `ash-args` names what to scan.** A `--workspace FILE` in
+  `ash-args`, with the `--workspace-config` that goes with it, becomes
+  `ash scan workspace FILE`. An `--image REF` becomes `ash scan image REF`, and an
+  `--image-archive FILE` or `--image-layout DIR` becomes `ash scan image --archive FILE`
+  or `ash scan image --layout DIR`. A `--source-git URL`, with the `--git-ref` and
+  `--git-depth` that go with it, becomes `ash scan git URL`. Each becomes its command
+  on an installed ASH that has the subject, and stays as written on one that does not.
+  The workflow asks the installed ASH first, as it does for the other spellings.
+- **The reusable scan workflow routes `ash-args` to a scan subject only when it names
+  one workspace, one clone or any number of images.** With a `--workspace-config`,
+  `--git-ref` or `--git-depth` alone, a `--workspace` or `--source-git` given twice,
+  options of two subjects, or a `--source-dir` as well, `ash-args` stays on
+  `ash scan fs` as written.
+- **A `--source-dir DIR` in the `extraScanArguments` of the CDK `ASHScanStep` names the
+  directory scanned on ASH 3.9 as well**, as `ash scan fs DIR`; the build failed with a
+  usage error before. The step reads DIR as the shell does, with its line continuations
+  removed and its quotes and backslashes taken out, and refuses these at synth and says
+  what to write instead: a `--source-dir` with no directory or followed by an option
+  (`--verbose`, `"--verbose"`, `\--verbose`, or `-\` and a line break before
+  `-verbose`), a single element that holds `--source-dir` with other words unless it
+  starts with `--source-dir=` or is `--source-dir` and one plain word (no quote, `$`,
+  backtick, backslash or leading dash), a directory that holds a second `--source-dir`,
+  a directory that leaves a quote or a backtick open (`"svc`, `'svc`, `\"svc"`) or holds
+  `$'` outside quotes, and a directory that ends in an odd number of backslashes. The
+  command line writes the directory, and the other extra arguments, once for each ASH
+  spelling, so a quote left open would close in the second copy and, on an ASH older
+  than 3.9, the step would pass without scanning; extra arguments that leave a quote or
+  a backtick open, or hold `$'` outside quotes, are refused at synth for the same reason.
+  Write `['--source-dir', 'DIR']` and each other option as its own element; a directory
+  whose name starts with a dash (`-x`, `"-x"` or `\-x`) is written `./NAME`. The
+  one-element `'--source-dir DIR'` is accepted when DIR is one plain word.
+- **MCP zip uploads are read by the rules `ash scan fs --archive` uses, and those refuse
+  more archives.** Besides the absolute, backslash, `..` and symlink members they already
+  refused, `set_source_zip_finalize` now refuses a member whose name holds a NUL or a `.`
+  or empty path component (and, on Windows, a name Windows cannot hold), a Unicode path
+  field that names another file, two members that extract to one path (on Windows and
+  macOS, names that differ only in case or Unicode normalization count as one), a member
+  under a path another member holds as a file, an encrypted member, a compression method
+  other than stored and deflate, a member whose data is not the size it declares, and a
+  file that holds anything besides one zip: bytes before, between or after its members,
+  an end record that does not match the file (a zip64 locator that places its end record
+  anywhere but where it lies is refused in the same words on every Python), or a local
+  header that disagrees with the central directory. A zip64 archive whose end record
+  disagrees with its zip64 end record (a member count, the directory's size or its
+  offset stated as a value that is neither the zip64 marker nor what the zip64 end
+  record gives) is refused as not a zip too, naming the field and both values. A zip
+  that cannot be read is refused in the same words by both, the upload is removed, and
+  the answer names no exception
+  class. The MCP tool descriptions use the 3.9 spellings: `resolve_ash_workspace` and
+  `run_ash_workspace_scan` are the MCP equivalents of `ash scan workspace FILE` (they
+  said `ash --workspace FILE`), and `set_source_zip_finalize` lists every kind of zip it
+  refuses, says that a refused zip leaves the previous tree in place and removes the
+  upload, and says that a checksum mismatch or a refused zip is answered with `error`
+  and no `error_type`. The MCP tool reference lists the same kinds and no longer gives
+  `BadZipFile` as an `error_type`. Tool names and parameters do not change.
+- **The AI-DLC `ash-scan` plugin reads `ash --version` before it names a scan.** Its two
+  fragments give `ash scan fs ...` for ASH 3.9 and later and `ash scan ...` for an older
+  ASH, and their exit-code tables list exit 5 (a command line ASH did not accept), so an
+  agent no longer reads a summary an earlier run left as the result of a scan that never
+  ran.
 - **checkov's `all` no longer runs its GitLab, GitHub and Bitbucket configuration
   frameworks.** `frameworks` defaults to `all`, and checkov now leaves
   `gitlab_configuration`, `github_configuration` and `bitbucket_configuration` out of
@@ -111,6 +264,21 @@
   and Bitbucket configuration frameworks, every time it starts, whichever frameworks
   run. Each is now left out of checkov's environment in an offline scan and when its
   framework does not run, and a framework that runs online gets its token as before.
+- **SKIPPED rows and selection refusals name the flag the run used.** A scanner that
+  `--only-scanners` or `--add-scanners` leaves out is recorded SKIPPED as `not named by`
+  that flag, and the selection refusals name the same flag; `--scanners` and
+  `ASH_SCANNERS` keep their wording. A scan in a container or a Nix shell names the flag
+  the host was given, and `ash scan workspace --dry-run` refuses a selection naming the
+  flag the real run names. In container mode, when the operator's `default_scanners`
+  selects nothing, the host hands every name over as `--scanners`, which an image built
+  from any ASH reads, so an image built from an ASH older than this release (a branch or
+  commit `--ash-revision-to-install` names, an image `--no-build` reuses, or a
+  `--custom-containerfile` build) names `--scanners` for `--only-scanners` and
+  `--add-scanners` alike. The results schema's `skipped_reason` and
+  `requested_scanners_not_run` descriptions name every flag that fills them.
+- **The off-host reporter messages name the results commands.** The warnings and the
+  refusal about an off-host reporter's config-file settings name `ash results report`
+  and `ash results merge`.
 
 ### Maintenance
 
@@ -149,6 +317,21 @@
   `utils/content_databases.py` are `StalenessPolicy` members, and the three
   `*_CHECKPOINT` constants of `utils/inner_run_outcome.py` are `InnerRunRecordType`
   members. The wire spellings themselves do not change.
+- A docs page rendered for a release before 3.9 has only its fenced code and inline code
+  respelled for that release's commands, so a page that pins 3.8.0 shows `ash scan
+  --source-dir`, `ash report` and the other spellings that release takes, and the prose
+  around them is the template's. The respelling reads a command continued after a
+  backslash or written as a list of arguments, and no longer takes a redirection
+  (`2>&1`), a usage placeholder (`[OPTIONS]`) or an ellipsis after `ash scan fs` for a
+  path. `scripts/version_template_manager.py convert --overwrite` replaces a template
+  only with one that renders back to the page it was written from; otherwise it names
+  the first differing line or the releases the page pins, fails the run and leaves the
+  template.
+- The help text of `ash container build` lives in `cli/help_text.py`, so
+  `cli/container.py` no longer imports the root CLI module (`cli/main.py`). The text is
+  unchanged.
+- The check of the markdown the package ships flags `--scanners` on `ash scan` and a
+  top-level `ash diff` or `ash trend`, as it flags the other deprecated spellings.
 
 ### Deprecations
 
@@ -166,117 +349,74 @@
   refuse the old `Community plugins` / `Community scanners` column headings and name
   the new one. ASH 3.9.0 stops accepting the old spellings.
 
-### Fixes
-
-- **`ash report` honors every `--config-overrides` spelling of the deduplication
-  settings.** An override that sets `global_settings.deduplication.annotate` or
-  `fold` through an object value at the section or at `global_settings`, with a
-  hyphen for an underscore, or in the append form `key+=value` now replaces the value
-  recorded in the results, as the dotted form already did. Before, the recorded value
-  stayed in force, with exit 0 and no message. The command also no longer resolves the
-  configuration a second time to learn which fields the config file wrote, so a
-  configuration that loads only because an override relaxed it keeps its own
-  `annotate` and `fold`, and each configuration warning is printed once.
-
-- **A retired scanner name no longer outranks the current one across config files.**
-  Where one file is layered over another (an `extends` chain, or an operator's
-  workspace overlay over a project's file), the later file now wins whichever spelling
-  each file uses for a scanner's section. Before, a base file's section under a retired
-  name overrode the extending file's section under the current name. Inside one file, a
-  section under the retired name still overlays the current one. No shipped scanner
-  name is retired today, so no current configuration reads differently.
-
-- **A session's patched profile that reads a value from the environment is no longer
-  refused for that value.** When the registered profile sets an option a client may
-  not set from an environment reference and `select_profile`'s patch changes only keys
-  the profile permits, the patched copy is accepted when it is bound and when it is
-  scanned: the filled-in value counts as the profile's own where the copy holds, at
-  exactly that place, the one reference text the profile wrote there. A value the copy
-  wrote itself, the reference at another place, and a place the profile's files read
-  twice (a base and the file that extends it) are still refused. Each value the copy
-  repeats from the profile is also judged on its own now, validated as a config file is
-  with only that value placed, so another spelling of a field, a key the model drops,
-  or reference text in a typed field elsewhere in the copy no longer decides whether it
-  counts as repeated, and an error while reading it leaves it a change instead of
-  escaping the check.
-
-- **The warning for a dropped trusted config chain names who decides
-  `honor_ignore_files` correctly.** A deciding file that an `extends` entry reached
-  with a value read from the environment is shown as `<value>`, as other warnings show
-  such a file, and it is named as the chain names it. When `--config-overrides` sets the
-  key (`--no-honor-ignore-files` is such an override), the warning says the override
-  decides the value instead of naming a file that may have written the other value. In
-  a long-running process such as the MCP server, saying one ending of the warning for a
-  file no longer keeps a later resolution from saying another.
-
-- **On Windows, `--no-color` now turns color off in the scan's progress output.** The
-  scan (and a workspace scan) forced Rich's "windows" color system on every Windows run,
-  so the flag was ignored there and output redirected into a pipe or a file carried
-  escape codes. Both now use "auto" when color is on, as the logger already did, so Rich
-  checks whether the output is a terminal, and no color when `--no-color` is given.
-  Output into a pipe is plain text.
-- **A stored suppression with an empty `scope` no longer applies.** A results file
-  that held `{"resource_id": "X", "scope": {}}` was read with its empty scope kept as
-  inert, then the entry-level `resource_id` was written into that scope, so the entry
-  suppressed findings on resource `X` while its note said the scope was empty. A config
-  file refuses this shape and still does. The stored entry now stays inert, and the
-  empty-scope note is recorded once for it.
-- **A suppression's glob-free `package_path` now covers a finding whose install path is
-  spelled with a trailing slash.** An entry with `package_path: node_modules/a` did not
-  suppress a finding reported at `node_modules/a/`, so the finding stayed in the
-  report. It does now. Nothing else widens: `node_modules/ab/` and paths below the
-  named copy are still not covered, and an entry written with the trailing slash still
-  does not cover a finding reported without one.
-- **A cancelled scan no longer appears in `ash trend`.** The run's history record is
-  removed on every path a cancel takes the run's results back: a cancel that lands
-  during the final results rewrite or before the MCP server's own check now has the
-  record discarded when the server puts the previous results back, and a cancel that
-  escapes the orchestrator's write step after the record was appended is discarded by
-  the orchestrator itself. A discard that fails leaves a debug-level line saying why
-  the stale record stayed, instead of nothing.
-- **`Invoke-ASH` now matches `./ash` and the `ash` CLI on two container-run details.**
-  It passes `GITHUB_ACTIONS`, `TF_BUILD` and `TEAMCITY_VERSION` into the container when
-  set (by name, or with their values when `OCI_RUNNER_WRAPPER` is set; a value that holds
-  a newline is refused with exit 3 before anything is built), so a scan started by
-  `Invoke-ASH` inside GitHub Actions sees the runner's variable as the other two
-  entrypoints do. And a relative path in the `OCI_RUNNER` environment variable (or the
-  deprecated `ASH_OCI_RUNNER`), such as `./bin/docker`, is refused with exit 3 instead of
-  being run from the working directory, which is usually the repository being scanned.
-  The same path given as `-OCIRunner` is used as written, as before.
-- **`./ash` keeps the container's stdin open for the commands that read it, not for
-  whole command groups.** `./ash results inspect findings` now gets its keyboard
-  input, as `./ash inspect findings` does. `config wizard`, `inspect findings`,
-  `results inspect findings` and `mcp` keep stdin open, and so does `config lint` when
-  it is given `--fix` or `--fix-unused` and none of `-y`, `--yes` and
-  `--non-interactive`, the runs of it that ask a question. The other commands of
-  `config` and `inspect`, such as `config get` and `inspect sarif-fields`, and a
-  `config lint` that asks nothing, read nothing and no longer take the caller's stdin,
-  so a `while read` loop that runs one of them keeps its remaining lines.
-- **`ash --express` no longer hands `ash container build` and a bare `ash results` to
-  the express daemon, and no longer takes an option's value for a command name.** The
-  client did not know the `container` and `results` groups, so it took both for scans
-  and sent them to a running daemon; they now run directly, as every other command
-  that is not a scan does. And a scan whose option value spells a command, as `report`
-  does in `--output-dir report` and `config` in `--source-dir config`, was kept off the
-  daemon for that reason; the word is now read as the option's value and the scan can
-  use the daemon.
-- **`set_source_image` reads a reference's registry as the image tools do.** A first
-  segment with an uppercase letter (`Intranet/app:1`) names a registry host, so that host
-  must be on `ASH_MCP_IMAGE_ALLOWED_REGISTRIES` where it was read as Docker Hub;
-  `index.docker.io` counts as `docker.io` in the list and in a reference; and grype's
-  `purl:` and `cpe:` input prefixes are refused like the other source schemes.
-- **trivy's image findings keep their package, and its layer pass needs a digest.** An
-  image scan now writes `package_name`, `package_version` and `fix_available` on each
-  trivy vulnerability, as grype's does, without reading a lockfile of the scanned
-  directory. The second run that fills `layer_digest` needs a saved archive or layout,
-  or a reference that carries its digest, even when an engine is detected, and a time
-  budget it cannot work out no longer fails the scan.
-
 ### Features
 
+- **`ash scan` takes a subject: `ash scan fs [PATH]` scans a directory and
+  `ash scan workspace FILE` scans a workspace.** `scan` is now a group, and `fs` and
+  `workspace` are its subjects. The directory is the argument of `fs` (it defaults to the
+  working directory), and `--source-dir` and `ASH_SOURCE_DIR` still name it; the option
+  is a deprecated spelling. `fs` takes every option `ash scan` took except the four
+  workspace options, which `workspace` takes. `ash scan --help` shows the help of the
+  form with no subject, which takes every option the scan took and ends with the list of
+  subjects. The `--generate-cli-skeleton` template of each subject leaves out the
+  deprecated `source_dir` and `scanners` keys; a `--cli-json-input` document that names
+  either is still read and prints its deprecation line, and the form with no subject
+  keeps its template.
+- **`ash scan workspace FILE` scans the projects of a `.code-workspace` file.** It takes
+  `--workspace-config`, `--allow-missing-projects` and `--dry-run` beside the options
+  every scan takes, and `--changed-files-only` and `--base-ref` (`ASH_CHANGED_FILES_ONLY`
+  and `ASH_BASE_REF` set them): each project is judged on the files changed in its own
+  git repository, a project with no change is skipped, and a project outside a
+  repository is scanned in full with a warning, as `ash --workspace FILE
+  --changed-files-only` does. `--mode container` refuses `--changed-files-only` for a
+  workspace scan, as for every scan (exit code 5). The subject refuses the options that
+  read one directory (`--source-dir`, `--use-existing`, `--staged`, `--baseline`,
+  `--shard-index` and `--shard-count`), an image or a remote repository. A refusal that
+  told the reader to type a deprecated form (a workspace option with no workspace file,
+  `auto` with none or several workspace files, a workspace folder that is the workspace
+  root, a shard selection beside a workspace) now names the subjects, and its exit code
+  is unchanged. The container and Nix runs that ASH starts for a workspace scan call the
+  subject.
+- **`ash scan fs --archive FILE` scans a zip of source code.** ASH checks the zip against
+  its size, name and link rules, extracts it to a temporary directory that is removed
+  when the command ends, and scans that directory. Results go to `.ash/ash_output` in
+  the working directory unless `--output-dir` names another. An archive can be at most
+  100 MiB, hold at most 500 MiB uncompressed and at most 50,000 members. Only zip is
+  read: a tar or gzip file is refused as not a zip, and a saved container image goes to
+  `--image-archive`. `--archive` cannot be combined with the PATH argument,
+  `--source-dir`, `--source-git`, the image options, `--staged`, `--use-existing` or
+  `--changed-files-only`. Each refusal names both options and exits with 5, as does an
+  archive the rules refuse; a disk problem exits with 1. The rules are the ones MCP zip
+  uploads use (see Behavior changes).
+- **`ash results` holds the commands that read saved scan results.** `ash results
+  report`, `diff`, `trend`, `merge` and `inspect` work on results a scan already wrote,
+  and none of them runs a scan. `report`, `merge` and `inspect` are the commands that
+  were `ash report`, `ash merge` and `ash inspect`, with the same options, output and
+  exit codes; `diff` and `trend` are new in this release and have no top-level
+  spelling. The top-level spellings of the other three still run and print one
+  deprecation line on stderr (see Breaking changes).
+- **`ash container build` is the command that builds the ASH container image;
+  `ash build-image` is its deprecated spelling, removed in ASH v4.** Both take the
+  same options and start the same build. `ash build-image` prints one warning on
+  stderr per run, naming `ash container build`, and then runs; it is hidden from the
+  root `--help`, as the other spellings that moved in 3.9 are. The interrupted and
+  SIGTERM messages of the command read `ASH container build ...`, and the offline
+  hints in scan messages name `ash container build --offline`. `./ash` and
+  `Invoke-ASH` accept `container` as a command word and pass `--quiet`,
+  `--no-color`, `--verbose`, `--debug`, `--offline` and `--config` given before it
+  on to `build`, as they did for `build-image`. Move scripts and CI jobs to the new
+  spelling in this release; the old one stops working in v4.
+- **Tab completion is covered for both ways of running ASH.** `ash scan <TAB>` offers
+  `fs` and `workspace`, and their options complete; `ash --install-completion` and `ash
+  --show-completion` are documented. `./ash --show-completion` prints a bash completion
+  function (it runs on bash 3.2) and `Invoke-ASH` completes `-AshArgs`, both generated
+  from the tables the wrappers parse with (`scripts/generate_wrapper_tables.py`). They
+  offer subcommands, subjects and the options of the wrapper and of `scan`, which is all
+  the tables hold, and no other subcommand's options. See
+  [Enable tab completion](docs/content/how-to/install.md#enable-tab-completion).
 - **Symbol suppressions are bound to their file's content hash in `.ash.lock`.**
   A symbol-scoped suppression the lock does not record is refused when the config is
-  validated (`ash scan`, a workspace scan handing the orchestrator a resolved config,
+  validated (`ash scan fs`, a workspace scan handing the orchestrator a resolved config,
   `ash config validate`, and the MCP `validate_config`, which used to skip the check
   without a source directory), with a message that names the command to run. The lock
   records the reviewed `(rule_id, symbol)` scopes beside each file's hash and both are
@@ -315,18 +455,19 @@
 - `ash dependencies check --offline` checks the local Grype and Trivy vulnerability
   database metadata against the configured age policy without running either tool.
 
-- **`ash diff BEFORE AFTER` compares two saved scans.** It lists new, absent, moved and
-  changed findings. A finding that only moved lines is paired only when the match is
-  unambiguous. The MCP diff tool uses the same matching, so moved findings are no longer
-  in its new and resolved lists.
+- **`ash results diff BEFORE AFTER` compares two saved scans.** It lists new, absent,
+  moved and changed findings. A finding that only moved lines is paired only when the
+  match is unambiguous. The MCP diff tool uses the same matching, so moved findings are
+  no longer in its new and resolved lists.
 
-- **`ash scan --baseline PATH` gates on new findings.** A trusted full-scan artifact
+- **`ash scan fs --baseline PATH` gates on new findings.** A trusted full-scan artifact
   outside the checkout is matched against the scan, including findings that moved
   lines, and matched SARIF findings are left out of reports, summary counts and the exit
   code. Local and precommit modes support it; Security Hub will not archive absent
   findings from these partial results.
 
-- **`ash --mode precommit --staged` scans the staged files instead of the whole repository.**
+- **`ash scan fs --mode precommit --staged` scans the staged files instead of the whole
+  repository.**
   The list comes from `git diff --cached` (no deletions; a rename is scanned at its new
   path): bandit and checkov are handed the staged files as targets, the scanners that pick
   their own files (detect-secrets, cdk-nag, npm-audit) and the converters read the same
@@ -431,6 +572,60 @@
 - Listed `GIT_CONFIG_*` environment entries are refused for scanners that need
   git `safe.directory` (opengrep); remove the entry from the environment list to
   run such a scanner.
+- **A `--cli-json-input` document that names the scan directory twice is refused.** The
+  two names are `path` with `source_dir`, `source_dir` beside `source_git`, or a
+  document name beside the other name typed on the command line. The same two typed on
+  the command line are refused too, so no scan picks one directory and drops the other
+  without a message.
+- **`./ash --no-color` and `--quiet` now reach the command under `results`.** `./ash
+  --no-color results report` dropped `--no-color` while the older `./ash --no-color
+  report` kept it, so following the deprecation message lost the option. A command under
+  a group takes what its table entry takes, and the groups and their commands are
+  generated into both wrappers.
+- **`Invoke-ASH` puts the options it adds after the command under `container` and
+  `results`.** `Invoke-ASH -Offline -AshArgs 'container build'` ran `ash container
+  --offline build`, which is a usage error (exit 5), and `results merge` dropped `--config`
+  and `--ignore-suppressions` with a warning, which changes what merge gates on.
+- **`./ash scan fs DIR --workspace FILE` is refused as a workspace scan (exit 3), not as
+  an extra argument.** A spaced `--workspace` value is no longer read as a second
+  directory, and a second directory is refused instead of being forwarded to the scan
+  inside, which would have scanned it while the first was mounted.
+- **`ash scan -- DIR` names no subject and is refused.** The message gives the command
+  to run, `ash scan fs -- DIR` when the directory starts with a dash.
+- **`Invoke-ASH` now matches `./ash` and the `ash` CLI on two container-run details.**
+  It passes `GITHUB_ACTIONS`, `TF_BUILD` and `TEAMCITY_VERSION` into the container when
+  set (by name, or with their values when `OCI_RUNNER_WRAPPER` is set; a value that holds
+  a newline is refused with exit 3 before anything is built), so a scan started by
+  `Invoke-ASH` inside GitHub Actions sees the runner's variable as the other two
+  entrypoints do. And a relative path in the `OCI_RUNNER` environment variable (or the
+  deprecated `ASH_OCI_RUNNER`), such as `./bin/docker`, is refused with exit 3 instead of
+  being run from the working directory, which is usually the repository being scanned.
+  The same path given as `-OCIRunner` is used as written, as before.
+- **The reusable scan workflow reads the installed ASH's help from the runner's temp
+  directory, and names the scan's config to it by its absolute path.** When the step
+  has a config (the `config` input, or the file read from `config-ref`), each help
+  command gets it as `--config` and as `ASH_CONFIG`, so a path written relative to the
+  checkout names the same file from the temp directory, and an ASH that reads its config
+  before it answers `--help` reads the file the scan reads. No `uvx` call in the job
+  passes `--no-config`, so the help commands run with the runner's own uv settings, as
+  the scan does, and resolve the same ASH the scan installs.
+- **The `--changed-files-only` help describes a workspace scan.** It says a workspace
+  scan reads the changes of each project from that project's own repository and skips a
+  project where nothing changed, and it no longer sends a reader of
+  `ash scan workspace` to `--source-dir`. The warning for an empty change set says
+  "inside the scanned directory" where it said "inside --source-dir".
+- The CLI reference gives exit 5 for an unknown `--format` of `ash report` and adds the
+  same note to `ash results report`, and it lists which `--output-formats` values write
+  a report on `ash`, `ash scan fs`, `ash scan workspace`, `ash merge` and
+  `ash results merge`.
+- **`./ash results report`, `results merge`, `results diff` and `results trend` no
+  longer keep the container's stdin open**, so they leave the input of a `while read`
+  loop alone, as `./ash report` did. `results inspect findings` still keeps it.
+- **The `./ash` and `Invoke-ASH` refusals of `--sandbox` inside a container, and of a
+  config outside the source that extends another, name the 3.9 commands**:
+  `ash scan fs --mode local --sandbox <mode>` and `ash scan fs --mode container`.
+- The `history` description in the JSON schemas and in the configuration reference
+  names `ash results trend`, which is the command's only spelling.
 - `ash config validate` and `ash config lint` no longer warn that an absolute `path` in
   `ignore_paths` or `suppressions` matches nothing when it can name a file outside the
   scan root, such as a converted file under a container scan's `/out` or a path inside
@@ -438,6 +633,122 @@
   written. They still warn about an absolute path under the scan root, one that names
   something in it, one with a `.` or `..` component, and `/`, and the warning now says
   the path matches nothing in the scan root.
+- **`ash report` honors every `--config-overrides` spelling of the deduplication
+  settings.** An override that sets `global_settings.deduplication.annotate` or
+  `fold` through an object value at the section or at `global_settings`, with a
+  hyphen for an underscore, or in the append form `key+=value` now replaces the value
+  recorded in the results, as the dotted form already did. Before, the recorded value
+  stayed in force, with exit 0 and no message. The command also no longer resolves the
+  configuration a second time to learn which fields the config file wrote, so a
+  configuration that loads only because an override relaxed it keeps its own
+  `annotate` and `fold`, and each configuration warning is printed once.
+- **A retired scanner name no longer outranks the current one across config files.**
+  Where one file is layered over another (an `extends` chain, or an operator's
+  workspace overlay over a project's file), the later file now wins whichever spelling
+  each file uses for a scanner's section. Before, a base file's section under a retired
+  name overrode the extending file's section under the current name. Inside one file, a
+  section under the retired name still overlays the current one. No shipped scanner
+  name is retired today, so no current configuration reads differently.
+- **A session's patched profile that reads a value from the environment is no longer
+  refused for that value.** When the registered profile sets an option a client may
+  not set from an environment reference and `select_profile`'s patch changes only keys
+  the profile permits, the patched copy is accepted when it is bound and when it is
+  scanned: the filled-in value counts as the profile's own where the copy holds, at
+  exactly that place, the one reference text the profile wrote there. A value the copy
+  wrote itself, the reference at another place, and a place the profile's files read
+  twice (a base and the file that extends it) are still refused. Each value the copy
+  repeats from the profile is also judged on its own now, validated as a config file is
+  with only that value placed, so another spelling of a field, a key the model drops,
+  or reference text in a typed field elsewhere in the copy no longer decides whether it
+  counts as repeated, and an error while reading it leaves it a change instead of
+  escaping the check.
+- **The warning for a dropped trusted config chain names who decides
+  `honor_ignore_files` correctly.** A deciding file that an `extends` entry reached
+  with a value read from the environment is shown as `<value>`, as other warnings show
+  such a file, and it is named as the chain names it. When `--config-overrides` sets the
+  key (`--no-honor-ignore-files` is such an override), the warning says the override
+  decides the value instead of naming a file that may have written the other value. In
+  a long-running process such as the MCP server, saying one ending of the warning for a
+  file no longer keeps a later resolution from saying another.
+- **On Windows, `--no-color` now turns color off in the scan's progress output.** The
+  scan (and a workspace scan) forced Rich's "windows" color system on every Windows run,
+  so the flag was ignored there and output redirected into a pipe or a file carried
+  escape codes. Both now use "auto" when color is on, as the logger already did, so Rich
+  checks whether the output is a terminal, and no color when `--no-color` is given.
+  Output into a pipe is plain text.
+- **A stored suppression with an empty `scope` no longer applies.** A results file
+  that held `{"resource_id": "X", "scope": {}}` was read with its empty scope kept as
+  inert, then the entry-level `resource_id` was written into that scope, so the entry
+  suppressed findings on resource `X` while its note said the scope was empty. A config
+  file refuses this shape and still does. The stored entry now stays inert, and the
+  empty-scope note is recorded once for it.
+- **A suppression's glob-free `package_path` now covers a finding whose install path is
+  spelled with a trailing slash.** An entry with `package_path: node_modules/a` did not
+  suppress a finding reported at `node_modules/a/`, so the finding stayed in the
+  report. It does now. Nothing else widens: `node_modules/ab/` and paths below the
+  named copy are still not covered, and an entry written with the trailing slash still
+  does not cover a finding reported without one.
+- **A cancelled scan no longer appears in `ash results trend`.** The run's history record is
+  removed on every path a cancel takes the run's results back: a cancel that lands
+  during the final results rewrite or before the MCP server's own check now has the
+  record discarded when the server puts the previous results back, and a cancel that
+  escapes the orchestrator's write step after the record was appended is discarded by
+  the orchestrator itself. A discard that fails leaves a debug-level line saying why
+  the stale record stayed, instead of nothing.
+- **`./ash` keeps the container's stdin open for the commands that read it, not for
+  whole command groups.** `./ash results inspect findings` now gets its keyboard
+  input, as `./ash inspect findings` does. `config wizard`, `inspect findings`,
+  `results inspect findings` and `mcp` keep stdin open, and so does `config lint` when
+  it is given `--fix` or `--fix-unused` and none of `-y`, `--yes` and
+  `--non-interactive`, the runs of it that ask a question. The other commands of
+  `config` and `inspect`, such as `config get` and `inspect sarif-fields`, and a
+  `config lint` that asks nothing, read nothing and no longer take the caller's stdin,
+  so a `while read` loop that runs one of them keeps its remaining lines.
+- **`ash --express` no longer hands `ash container build` and a bare `ash results` to
+  the express daemon, and no longer takes an option's value for a command name.** The
+  client did not know the `container` and `results` groups, so it took both for scans
+  and sent them to a running daemon; they now run directly, as every other command
+  that is not a scan does. And a scan whose option value spells a command, as `report`
+  does in `--output-dir report` and `config` in `--source-dir config`, was kept off the
+  daemon for that reason; the word is now read as the option's value and the scan can
+  use the daemon.
+- **`set_source_image` reads a reference's registry as the image tools do.** A first
+  segment with an uppercase letter (`Intranet/app:1`) names a registry host, so that host
+  must be on `ASH_MCP_IMAGE_ALLOWED_REGISTRIES` where it was read as Docker Hub;
+  `index.docker.io` counts as `docker.io` in the list and in a reference; and grype's
+  `purl:` and `cpe:` input prefixes are refused like the other source schemes.
+- **trivy's image findings keep their package, and its layer pass needs a digest.** An
+  image scan now writes `package_name`, `package_version` and `fix_available` on each
+  trivy vulnerability, as grype's does, without reading a lockfile of the scanned
+  directory. The second run that fills `layer_digest` needs a saved archive or layout,
+  or a reference that carries its digest, even when an engine is detected, and a time
+  budget it cannot work out no longer fails the scan.
+- A scan option given before a command that does not take it is now refused with a hint
+  naming a scan that takes it without a deprecation line, with what that scan needs
+  beside it: `--scanners` as `--only-scanners` or `--add-scanners`, `--source-dir` as
+  the PATH of `ash scan fs`, the workspace options on `ash scan workspace <file>`,
+  `--staged` on `ash scan fs --mode precommit`, `--git-ref` and `--git-depth` on
+  `ash scan fs --source-git <url>`, and each shard option with the other. When no scan
+  takes them all, or one of them is an option container mode passes to the scan inside
+  the container, the refusal names none.
+- `ash scan --archive FILE fs` and `ash --quiet scan --archive FILE fs` now scan the
+  archive, as `ash scan fs --archive FILE` does.
+- `ash scan fs --archive` names `ASH_STAGED` or `ASH_CHANGED_FILES_ONLY` when the scope
+  it refuses came from that variable, and says to unset it.
+- Invoke-ASH's warning about an option a command does not take now names the command as
+  typed, such as `ash results diff` or `ash container build`.
+- The AI-DLC plugin says the older scan spelling needs ASH 3.0 or later, checks
+  `ash scan fs --help` on a 3.8.0, and holds Build and Test until the scan exits 0.
+- Docs: a page pinned to a release before 3.9 now writes `./ash` container-wrapper
+  commands in that release's spelling. The container page told 3.8.0 readers to run
+  `./ash scan fs --offline`, which 3.8.0 refuses; it now says `./ash scan --offline`.
+- A Nix workspace scan stops before it deletes a file git tracks in its output
+  directory. Nix mode clears the output directory on the host before the shell starts,
+  and for a workspace scan it clears in full, with or without `--use-existing`. The check
+  of committed files made before that clear covered a workspace's root only as far as a
+  workspace scan run on the host writes it, so a committed file under `scanners/`,
+  `analysis/` or `converted/` there was deleted. It now exits 3 naming the file, as
+  container mode does.
 
 ## v3.8.0 (2026-11-12)
 
@@ -849,17 +1160,6 @@ The commits below also carry breaking-change notes, listed under BREAKING CHANGE
 
 ### Breaking changes
 
-- **`ash container build` is the command that builds the ASH container image;
-  `ash build-image` is its deprecated spelling, removed in ASH v4.** Both take the
-  same options and start the same build. `ash build-image` prints one warning on
-  stderr per run, naming `ash container build`, and then runs; it is hidden from the
-  root `--help`, as the other spellings that moved in 3.9 are. The interrupted and
-  SIGTERM messages of the command read `ASH container build ...`, and the offline
-  hints in scan messages name `ash container build --offline`. `./ash` and
-  `Invoke-ASH` accept `container` as a command word and pass `--quiet`,
-  `--no-color`, `--verbose`, `--debug`, `--offline` and `--config` given before it
-  on to `build`, as they did for `build-image`. Move scripts and CI jobs to the new
-  spelling in this release; the old one stops working in v4.
 - **`expires` is the canonical spelling of a suppression's or ignore path's
   expiration date; `expiration` is a deprecated alias, removed in ASH v4.** The
   swap reverses the earlier shape, where `expiration` was the field and

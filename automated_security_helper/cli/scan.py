@@ -51,6 +51,7 @@ from automated_security_helper.core.exceptions import (
     WorkspacePathNotUtf8Error,
 )
 from automated_security_helper.cli.params import from_environment as _from_environment
+from automated_security_helper.cli.scan_deprecation import warn_if_legacy_scan_form
 
 # This module is imported on EVERY `ash` invocation (`ash --version` included):
 # cli/main.py registers run_ash_scan_cli_command as the root callback, so nothing
@@ -89,7 +90,11 @@ from automated_security_helper.utils.output_dir_links import (
     OUTPUT_RESULT_FILES,
     OUTPUT_WORKING_DIRS,
 )
-from automated_security_helper.core.scanner_selection import SelectionLayers
+from automated_security_helper.core.scanner_selection import (
+    SelectionLayers,
+    SelectionOrigin,
+    scan_selection_origin,
+)
 from automated_security_helper.utils.terminal_text import shown_on_one_line
 
 if TYPE_CHECKING:
@@ -438,7 +443,15 @@ def _clone_git_source(ctx: typer.Context, url: str, ref: str | None, depth: int)
         SessionWorkspaceError,
         _remove_tree,
         clone_remote_source,
+        validated_remote_clone_request,
     )
+
+    # The request rules run first, with nothing made on disk, so a refused request is
+    # a usage error whatever the clone below would have done with it.
+    try:
+        validated_remote_clone_request(url, ref, depth, None)
+    except CloneRequestRefused as refusal:
+        _fail_usage(shown_on_one_line(f"--source-git: {refusal}"))
 
     root = Path(tempfile.mkdtemp(prefix="ash-source-git-"))
 
@@ -868,14 +881,14 @@ def _validate_shard_options(
             "--shard-index/--shard-count cannot be combined with --workspace. "
             "Both spread one scan over more compute, but along different axes, and "
             "only sharding is recombinable: it partitions the scanners and stamps "
-            "the partition onto the results so 'ash merge' can prove the shards "
-            "reconstruct exactly one whole scan. Workspace mode's unified results "
-            "file is assembled from the per-project payloads and carries none of "
-            "each project's scan metadata, so a sharded workspace run would write "
-            "results that merge has no provenance to verify coverage from -- and "
-            "an unverifiable partial scan reads as a clean one. Either scan the "
-            "workspace whole on one executor, or give each CI job one project via "
-            "--source-dir and shard that."
+            "the partition onto the results so 'ash results merge' can prove the "
+            "shards reconstruct exactly one whole scan. Workspace mode's unified "
+            "results file is assembled from the per-project payloads and carries "
+            "none of each project's scan metadata, so a sharded workspace run would "
+            "write results that merge has no provenance to verify coverage from -- "
+            "and an unverifiable partial scan reads as a clean one. Either scan the "
+            "workspace whole on one executor, or give each CI job one project with "
+            "`ash scan fs <project>` and shard that."
         )
 
     try:
@@ -985,6 +998,7 @@ def _exit_with_workspace_dry_run(
     selection_layers: SelectionLayers | None = None,
     config: str | None = None,
     config_overrides: tuple[str, ...] = (),
+    selection_origin: SelectionOrigin = "cli",
 ) -> None:
     """Print *plan* and exit 0, the ``--dry-run`` answer, after the real run's own
     pre-checks.
@@ -1000,7 +1014,8 @@ def _exit_with_workspace_dry_run(
     The selection pre-check is the one the real run makes, with the same code and
     text, so the dry run answers for the scan it describes: a dry run that exits 0
     for a selection the real run refuses tells the operator the command line is
-    good, and the real run then refuses it.
+    good, and the real run then refuses it. *selection_origin* is the origin the
+    real run's settings carry, so the refusal names the flag the real run names.
     """
     from automated_security_helper.core.exceptions import ScannerSelectionError
     from automated_security_helper.workspace.execution import (
@@ -1023,6 +1038,7 @@ def _exit_with_workspace_dry_run(
         selection_layers=selection_layers,
         default_config_path=config,
         config_overrides=tuple(config_overrides),
+        selection_origin=selection_origin,
     )
     try:
         prewarm_plugin_registry(plan, selection)
@@ -1077,7 +1093,7 @@ def run_ash_scan_cli_command(
         str | None,
         typer.Option(
             rich_help_panel="Scan",
-            help="The source directory to scan",
+            help="The source directory to scan. Deprecated as an option, removed in ASH v4.0: give it as the PATH argument of `ash scan fs`.",
             envvar="ASH_SOURCE_DIR",
             writable=False,
         ),
@@ -1097,10 +1113,10 @@ def run_ash_scan_cli_command(
             rich_help_panel="Scan",
             help=(
                 "Deprecated: use --only-scanners to state the whole selection, or "
-                "--add-scanners to add to the mode's default set. Behavior is "
-                "unchanged: specific scanner names to run (additive to the "
-                "precommit set in --mode precommit; the whole selection "
-                "elsewhere). Cannot be combined with --only-scanners."
+                "--add-scanners, which works as this flag does: it adds scanners to "
+                "the default set of --mode precommit, or to the operator's "
+                "default_scanners.only; with neither, the scanners it names are the "
+                "whole selection. Cannot be combined with --only-scanners."
             ),
             envvar="ASH_SCANNERS",
         ),
@@ -1135,12 +1151,12 @@ def run_ash_scan_cli_command(
             "--add-scanners",
             rich_help_panel="Scan",
             help=(
-                "Scanner names to run in addition to the selection the mode and "
-                "config give: in --mode precommit, the five default scanners "
-                "plus the config's precommit keys; elsewhere the same additive "
-                "meaning as --scanners. Repeatable, comma lists accepted. "
-                "Cannot be combined with --only-scanners. --exclude-scanners "
-                "still applies last."
+                "Adds scanners to the default set of --mode precommit, or to the "
+                "operator's default_scanners.only; with neither, the scanners it "
+                "names are the whole selection. In --mode precommit the operator's "
+                "default_scanners and the config's precommit keys change that set "
+                "first. Repeatable, comma lists accepted. Cannot be combined with "
+                "--only-scanners. --exclude-scanners still applies last."
             ),
         ),
     ] = None,
@@ -1483,7 +1499,7 @@ def run_ash_scan_cli_command(
         typer.Option(
             "--changed-files-only",
             rich_help_panel="CI and sharding",
-            help="Report only findings in files changed between --base-ref and HEAD, for example on a pull request. Scanners still scan every file; findings located in other files are dropped from every report, the summary counts and the exit code. Findings with no file location are kept. When git cannot list the changes, everything is reported; when nothing changed inside --source-dir, nothing is. Not supported with --mode container, which refuses it (exit 5).",
+            help="Report only findings in files changed between --base-ref and HEAD, for example on a pull request. Scanners still scan every file; findings located in other files are dropped from every report, the summary counts and the exit code. Findings with no file location are kept. When git cannot list the changes, everything is reported; when nothing changed inside the scanned directory, nothing is. A workspace scan reads the changes of each project from that project's own repository, and skips a project where nothing changed. Not supported with --mode container, which refuses it (exit 5).",
             envvar="ASH_CHANGED_FILES_ONLY",
         ),
     ] = False,
@@ -1531,7 +1547,7 @@ def run_ash_scan_cli_command(
         typer.Option(
             "--shard-index",
             rich_help_panel="CI and sharding",
-            help="Zero-based index of this shard when one scan is split across several executors. Requires --shard-count. A 3-way split uses indices 0, 1 and 2. Each shard runs a disjoint subset of the scanners and records which ones in its results; recombine them with 'ash merge'.",
+            help="Zero-based index of this shard when one scan is split across several executors. Requires --shard-count. A 3-way split uses indices 0, 1 and 2. Each shard runs a disjoint subset of the scanners and records which ones in its results; recombine them with 'ash results merge'.",
             envvar="ASH_SHARD_INDEX",
         ),
     ] = None,
@@ -1590,7 +1606,7 @@ def run_ash_scan_cli_command(
         typer.Option(
             "--workspace",
             rich_help_panel="Workspace",
-            help="Path to a '.code-workspace' file whose folders are scanned as separate, independently-scoped projects. Pass 'auto' to use the single '*.code-workspace' file in the current directory. Mutually exclusive with --source-dir.",
+            help="Path to a '.code-workspace' file whose folders are scanned as separate, independently-scoped projects. Pass 'auto' to use the single '*.code-workspace' file in the current directory. Mutually exclusive with --source-dir. Deprecated as an option, removed in ASH v4.0: give it as the FILE argument of `ash scan workspace`.",
             envvar="ASH_WORKSPACE",
         ),
     ] = None,
@@ -1689,7 +1705,7 @@ def run_ash_scan_cli_command(
         str | None,
         typer.Option(
             rich_help_panel="Container",
-            help="ASH branch, tag or full commit id to install in the container image for usage during containerized scans",
+            help="ASH branch, tag or full commit id to install in the container image for usage during containerized scans. A scan needs one from this ASH's release line: the scan inside the container is `ash scan fs` or `ash scan workspace`, which an ASH before 3.9 does not have, and a release tag before v3.9.0 is refused before the image is built.",
         ),
     ] = None,
     custom_containerfile: Annotated[
@@ -1782,7 +1798,8 @@ def run_ash_scan_cli_command(
                 "or by a key a non-interactive ssh finds. Same request rules "
                 "as the MCP set_source_git tool. Exclusive with --source-dir, "
                 "--workspace, the image options, --staged, --use-existing and "
-                "--changed-files-only."
+                "--changed-files-only. The output directory defaults to "
+                ".ash/ash_output in the working directory."
             ),
         ),
     ] = None,
@@ -1807,11 +1824,11 @@ def run_ash_scan_cli_command(
 ):
     """Scan code, infrastructure, secrets, and dependencies.
 
-    Start with: ash --mode container --source-dir .
+    Start with: ash scan fs . --mode container
 
-    Review the result with: ash inspect findings
+    Review the result with: ash results inspect findings
 
-    Options are grouped by workflow below. Running ash without a subcommand starts a scan.
+    Options are grouped by workflow below. Running ash without a subcommand starts a scan, but that form is deprecated.
     """
     # Skip if this is tab completion or if a subcommand was invoked
     # When invoked_subcommand is not None, it means we're in the callback and a subcommand
@@ -1822,6 +1839,19 @@ def run_ash_scan_cli_command(
     if version:
         echo(f"awslabs/automated-security-helper v{get_ash_version()}")
         raise typer.Exit
+
+    # Bare `ash [options]` and `ash scan [options]` reach here without a subject;
+    # `ash scan fs` and `ash scan workspace` set theirs in ctx.meta first and print
+    # nothing. A workspace scan reached without its subject is told which one. An
+    # image or a clone is a subject of its own, so a scan with one is told nothing
+    # by either form (--git-ref and --git-depth alone name no clone).
+    other_subject = (
+        bool(image)
+        or image_archive is not None
+        or image_layout is not None
+        or source_git is not None
+    )
+    warn_if_legacy_scan_form(ctx, workspace, other_subject=other_subject)
 
     # envvar= above documents ASH_VERBOSE/ASH_DEBUG in --help, but click would
     # also let the variable set the flag outright, so ASH_DEBUG=true would beat
@@ -2144,8 +2174,9 @@ def run_ash_scan_cli_command(
             if given
         ]
         _fail_workspace(
-            f"{' and '.join(offending)} only applies in workspace mode; pass "
-            f"'--workspace <file>' or '--workspace auto' as well."
+            f"{' and '.join(offending)} only applies in workspace mode; run "
+            f"`ash scan workspace <file>` (or `ash scan workspace auto`) to scan a "
+            f"workspace."
         )
 
     # Built HERE, above the workspace block, rather than with the other
@@ -2268,10 +2299,18 @@ def run_ash_scan_cli_command(
             "they name which part of the remote repository to scan."
         )
     if source_git is not None:
+        # A --cli-json-input document is named on this command line, and the
+        # directory its `source_dir` key names reaches click as a default
+        # (DEFAULT_MAP), so it is given here as much as a typed --source-dir is,
+        # and the clone does not replace it without a word. ASH_SOURCE_DIR is
+        # ambient, and the clone takes its place.
+        source_dir_given = getattr(
+            ctx.get_parameter_source("source_dir"), "name", None
+        ) in ("COMMANDLINE", "DEFAULT_MAP")
         for other_flag, other_given in (
             (
                 "--source-dir",
-                source_dir is not None,
+                source_dir_given,
             ),
             ("--workspace", workspace is not None),
             ("--image", bool(images)),
@@ -2347,8 +2386,10 @@ def run_ash_scan_cli_command(
         _fail_usage(
             f"--only-scanners cannot be combined with {legacy_source}, which is "
             "deprecated: --only-scanners already states the whole scanner "
-            "selection. Put every name in --only-scanners, or use "
-            "--add-scanners to add to the mode's default set."
+            "selection. Put every name in --only-scanners, or drop it and use "
+            "--add-scanners, which adds scanners to the default set of --mode "
+            "precommit, or to the operator's default_scanners.only; with "
+            "neither, the scanners it names are the whole selection."
         )
     if scanners and os.environ.get("ASH_IN_CONTAINER", "NO").upper() not in [
         "YES",
@@ -2361,7 +2402,9 @@ def run_ash_scan_cli_command(
         echo(
             "DeprecationWarning: --scanners (and ASH_SCANNERS) is deprecated. "
             "Use --only-scanners to state the whole scanner selection, or "
-            "--add-scanners to add scanners to the mode's default set. "
+            "--add-scanners, which adds scanners to the default set of --mode "
+            "precommit, or to the operator's default_scanners.only; with "
+            "neither, the scanners it names are the whole selection. "
             "--scanners keeps its current behavior.",
             err=True,
         )
@@ -2457,6 +2500,9 @@ def run_ash_scan_cli_command(
             ),
             config=config,
             config_overrides=tuple(config_overrides or ()),
+            selection_origin=scan_selection_origin(
+                only_scanners, scanners, add_scanners
+            ),
         )
 
     # Apply mode presets if specified (precommit_mode is folded into simple

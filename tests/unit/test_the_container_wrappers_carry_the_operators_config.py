@@ -661,7 +661,7 @@ def _bash_decision(
     cwd: Path,
     extra_env: Optional[Dict[str, str]] = None,
 ):
-    args = ["--no-build", "--source-dir", str(source), "--output-dir", str(output)]
+    args = ["--no-build", "scan", "fs", str(source), "--output-dir", str(output)]
     if config is not None:
         args.extend(["--config", str(config)])
     rc, output_text, calls = _run_ash(fake_runner, cwd, args, extra_env)
@@ -901,7 +901,9 @@ def test_the_root_command_and_the_scan_command_read_the_same_config_variable():
     command = typer.main.get_command(app)
     (root_option,) = [p for p in command.params if "--config" in p.opts]
     (scan_option,) = [
-        p for p in command.commands["scan"].params if "--config" in p.opts
+        p
+        for p in command.commands["scan"].commands["fs"].params
+        if "--config" in p.opts
     ]
 
     assert root_option.envvar == scan_option.envvar == "ASH_CONFIG"
@@ -1019,7 +1021,7 @@ def test_the_bash_wrapper_judges_a_relative_config_from_the_directory_the_shell_
     rc, output_text, calls = _run_ash(
         fake_runner,
         cwd,
-        ["--no-build", "--source-dir", str(source), "--output-dir", str(output)]
+        ["--no-build", "scan", "fs", str(source), "--output-dir", str(output)]
         + ["--config", str(config)],
         {"PWD": str(cwd)},
     )
@@ -1185,7 +1187,7 @@ def test_the_scan_option_reads_ash_config_from_the_environment():
 
     from automated_security_helper.cli.main import app
 
-    scan = typer.main.get_command(app).commands["scan"]
+    scan = typer.main.get_command(app).commands["scan"].commands["fs"]
     (option,) = [p for p in scan.params if "--config" in p.opts]
 
     assert option.envvar == "ASH_CONFIG"
@@ -1484,6 +1486,7 @@ def test_another_subcommand_keeps_its_config_words_as_written(fake_runner, tmp_p
             "--no-build",
             "--output-dir",
             str(tmp_path / "out"),
+            "results",
             "report",
             "--config",
             str(config),
@@ -1510,7 +1513,7 @@ def test_another_subcommand_still_names_a_dropped_ash_config(fake_runner, tmp_pa
     rc, output_text, calls = _run_ash(
         fake_runner,
         source,
-        ["--no-build", "--output-dir", str(tmp_path / "out"), "report"],
+        ["--no-build", "--output-dir", str(tmp_path / "out"), "results", "report"],
         {"ASH_CONFIG": str(env_config)},
     )
 
@@ -1538,6 +1541,7 @@ def test_an_explicit_scan_subcommand_gets_the_same_handling(fake_runner, tmp_pat
             "--output-dir",
             str(tmp_path / "out"),
             "scan",
+            "fs",
             "--config",
             str(config),
         ],
@@ -1818,7 +1822,8 @@ def _run_with_a_checkout_that_is_a_link(fake_runner, tmp_path, via):
         tmp_path,
         [
             "--no-build",
-            "--source-dir",
+            "scan",
+            "fs",
             str(home / "repo"),
             "--output-dir",
             str(tmp_path / "out"),
@@ -1897,7 +1902,8 @@ def test_a_name_back_into_the_checkout_through_its_own_link_still_meets_the_link
         tmp_path,
         [
             "--no-build",
-            "--source-dir",
+            "scan",
+            "fs",
             str(home / "repo"),
             "--output-dir",
             str(tmp_path / "out"),
@@ -1938,7 +1944,8 @@ def test_a_file_in_the_checkout_is_the_repositorys_when_the_source_is_reached_th
         tmp_path,
         [
             "--no-build",
-            "--source-dir",
+            "scan",
+            "fs",
             str(home / "alias" / "lnk"),
             "--output-dir",
             str(tmp_path / "out"),

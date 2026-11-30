@@ -13,7 +13,7 @@ relative ``OCI_RUNNER`` would be run from the working directory with no test fai
 These run the commands through the click parser, with ``OCI_RUNNER`` in the
 environment, and watch what the command hands ``run_ash_scan``:
 
-* ``ash scan --mode container`` and ``ash build-image`` refuse a relative
+* ``ash scan --mode container`` and ``ash container build`` refuse a relative
   ``OCI_RUNNER`` with exit 3, name the variable, and start nothing;
 * the same relative path typed after ``--oci-runner`` is read against the working
   directory and handed on;
@@ -56,15 +56,17 @@ def scan_reads_the_runner(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return reader
 
 
-def _scan(*arguments: str, **environment: str):
-    """``ash scan`` through the parser with ``run_ash_scan`` stubbed: (result, stub)."""
+def _scan(
+    *arguments: str, subject: tuple[str, ...] = ("fs", "source"), **environment: str
+):
+    """``ash scan <subject>`` through the parser with ``run_ash_scan`` stubbed:
+    (result, stub). The subject is the ``source`` directory unless one is given."""
     with patch("automated_security_helper.cli.scan.run_ash_scan") as run:
         result = CliRunner().invoke(
             app,
             [
                 "scan",
-                "--source-dir",
-                "source",
+                *subject,
                 "--output-dir",
                 "output",
                 *arguments,
@@ -75,10 +77,10 @@ def _scan(*arguments: str, **environment: str):
 
 
 def _build_image(*arguments: str, **environment: str):
-    """``ash build-image --no-run`` through the parser: (result, stub)."""
+    """``ash container build --no-run`` through the parser: (result, stub)."""
     with patch("automated_security_helper.cli.image.run_ash_scan") as run:
         result = CliRunner().invoke(
-            app, ["build-image", "--no-run", *arguments], env=environment
+            app, ["container", "build", "--no-run", *arguments], env=environment
         )
     return result, run
 
@@ -126,9 +128,8 @@ def test_a_workspace_dry_run_refuses_what_the_run_refuses():
     result, run = _scan(
         "--mode",
         "container",
-        "--workspace",
-        "auto",
         "--dry-run",
+        subject=("workspace", "auto"),
         OCI_RUNNER="bin/docker",
     )
 

@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 from automated_security_helper.cli.main import DEPRECATED_RESULTS_SPELLINGS, app
 from automated_security_helper.config.ash_config import AshConfig, AshHistoryConfig
+from automated_security_helper.core.constants import ASH_EXIT_USAGE_ERROR
 from automated_security_helper.models.asharp_model import AshAggregatedResults
 from automated_security_helper.utils import finding_trend, scan_history
 from automated_security_helper.utils.scan_results_file import parse_full_scan_results
@@ -213,7 +214,7 @@ _REFUSED_FILES = {
     ),
     "unmerged-shard": (
         lambda: [_results(second=1), _shard_payload()],
-        "use ash merge before comparing sharded results",
+        "use ash results merge before comparing sharded results",
     ),
     "changed-files-only": (
         lambda: [_results(second=1), _changed_files_payload()],
@@ -230,12 +231,9 @@ _REFUSED_FILES = {
 }
 
 
-def test_the_command_is_ash_results_trend_and_the_old_spelling_still_works(tmp_path):
-    """The old top-level spelling still runs and warns; the new one is quiet."""
-    assert_on_page(
-        PAGE,
-        "The top-level spelling `ash trend` still works and prints a deprecation warning",
-    )
+def test_the_command_is_ash_results_trend_and_there_is_no_top_level_spelling(tmp_path):
+    """``ash results trend`` is the one spelling; the top-level word is no command."""
+    assert_on_page(PAGE, "`ash results trend` is the command's only spelling")
     files = _files(
         tmp_path,
         _results(_finding("B101"), second=1),
@@ -244,12 +242,10 @@ def test_the_command_is_ash_results_trend_and_the_old_spelling_still_works(tmp_p
     new = _trend(*files, "--format", "json")
     old = CliRunner().invoke(app, ["trend", *files, "--format", "json"])
     assert new.exit_code == 0, new.output
-    assert old.exit_code == 0, old.output
-    assert json.loads(new.stdout) == json.loads(old.stdout)
     assert new.stderr == ""
-    assert "DeprecationWarning: 'ash trend' is deprecated" in old.stderr
-    assert "Use 'ash results trend' instead" in old.stderr
-    assert "trend" in DEPRECATED_RESULTS_SPELLINGS
+    assert old.exit_code == ASH_EXIT_USAGE_ERROR, old.output
+    assert "No such command 'trend'" in old.output
+    assert "trend" not in DEPRECATED_RESULTS_SPELLINGS
 
 
 def test_files_are_put_in_order_by_their_report_ids(tmp_path):
@@ -735,7 +731,7 @@ def test_a_run_a_comparison_would_refuse_is_not_recorded(tmp_path, caplog):
     assert_on_page(
         PAGE,
         "the runs a comparison would refuse: an un-merged shard, the combined results "
-        "of an `ash --workspace` scan, a `--changed-files-only` run, and a run filtered "
+        "of an `ash scan workspace` scan, a `--changed-files-only` run, and a run filtered "
         "by `--baseline`.",
     )
     assert_on_page(

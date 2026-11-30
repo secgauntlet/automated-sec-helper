@@ -194,6 +194,9 @@ def test_ash_scan_refuses_it_with_the_message_on_a_strict_stdout(tmp_path):
         "COLUMNS": "1000",
         "TERMINAL_WIDTH": "1000",
     }
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach the scan beside the scanner --add-scanners names.
+    env.pop("ASH_SCANNERS", None)
 
     child = subprocess.run(  # nosec B603 - fixed interpreter and arguments
         [
@@ -201,11 +204,11 @@ def test_ash_scan_refuses_it_with_the_message_on_a_strict_stdout(tmp_path):
             "-m",
             "automated_security_helper.cli.main",
             "scan",
+            "fs",
+            str(root),
             "--mode",
             "local",
-            "--source-dir",
-            str(root),
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
             "--python-only",
             "--no-progress",
@@ -381,13 +384,13 @@ def test_ash_scan_container_mode_refuses_it_before_any_runtime_call(tmp_path, od
             "-m",
             "automated_security_helper.cli.main",
             "scan",
+            "fs",
+            str(root),
             "--mode",
             "container",
             "--no-build",
             "--oci-runner",
             "ash-test-runtime",
-            "--source-dir",
-            str(root),
             *extra,
             "--no-progress",
             "--no-color",

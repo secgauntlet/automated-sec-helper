@@ -67,6 +67,7 @@ from automated_security_helper.core.cancellation import (
     raise_if_cancelled,
     record_tool_pid,
 )
+from automated_security_helper.core.scanner_selection import OUTER_SELECTION_FLAG_ENV
 from automated_security_helper.interactions.container_leftovers import (
     discard_record,
     leftover_records,
@@ -542,6 +543,31 @@ def _revision_moves(revision: str | None) -> bool:
         _COMMIT_ID_PATTERN.fullmatch(revision)
         or _RELEASE_TAG_PATTERN.fullmatch(revision)
     )
+
+
+#: The release line that gave ASH's command line the scan subjects. The scan inside
+#: the container is ``ash scan fs`` (``ash scan workspace`` for a workspace scan),
+#: which an ASH from an earlier release line does not parse.
+_SCAN_SUBJECTS_RELEASE_LINE = (3, 9)
+
+
+def _release_line(revision: str) -> Tuple[int, int] | None:
+    """The major and minor version a revision names, when it is shaped like one of
+    ASH's release tags (:data:`_RELEASE_TAG_PATTERN`), else None.
+
+    A pre-release keeps the line of its release: ``v3.9.0-rc1`` is on 3.9. A
+    version without the ``v`` names none of ASH's release tags, and a branch, a
+    full commit id and ``LOCAL`` say nothing about the release they hold until they
+    are built. A revision the build cannot take (:func:`_validate_ash_revision`) is
+    None too: it has a refusal of its own, and the check keeps the numbers read
+    here to the digits 0-9.
+    """
+    if not _validate_ash_revision(revision):
+        return None
+    if not _RELEASE_TAG_PATTERN.fullmatch(revision):
+        return None
+    major, minor = revision[1:].split(".")[:2]
+    return int(major), int(minor)
 
 
 def validate_path(path: str | Path) -> Path:
@@ -3594,6 +3620,36 @@ def container_build_refusal(
     return None
 
 
+def container_revision_refusal(
+    *, build: bool, run: bool, ash_revision_to_install: str | None
+) -> Tuple[int, str] | None:
+    """Why a scan cannot run the image a pinned revision builds: (exit code, message).
+
+    A release tag before v3.9.0 installs an ASH without the scan subjects, so the
+    image it builds rejects the command the scan inside is given, and the scan would
+    end at that usage error after a whole build. That is refused with exit 3, and
+    only for a build that runs a scan: ``--no-run`` builds an image and starts
+    nothing, and ``--no-build`` installs no revision. A branch or a commit id is not
+    judged, since only its build says which ASH it holds; an image built from one
+    that rejects the command ends at the usage error, whose message names the
+    revision. ``run_ash_scan`` checks this beside :func:`container_build_refusal`,
+    before it clears the previous run's output. None when the scan can go ahead.
+    """
+    if not (build and run) or ash_revision_to_install is None:
+        return None
+    line = _release_line(ash_revision_to_install)
+    if line is None or line >= _SCAN_SUBJECTS_RELEASE_LINE:
+        return None
+    first = ".".join(str(part) for part in _SCAN_SUBJECTS_RELEASE_LINE)
+    return 3, (
+        f"--ash-revision-to-install {ash_revision_to_install} installs an ASH older "
+        f"than {first}, which cannot run the command this ASH starts in the "
+        "container: `ash scan fs`, or `ash scan workspace` for a workspace scan. "
+        "Leave the option out to build the image from this ASH, or pin a revision "
+        "from this ASH's release line."
+    )
+
+
 def _host_ash_config() -> str | None:
     """The file the host's ``ASH_CONFIG`` names, or None when it names none.
 
@@ -3922,6 +3978,7 @@ CONTAINER_ENV_NOT_PASSED = frozenset(
         "ASH_OFFLINE",
         "ASH_SCAN_SOURCE",
         OUTER_RUN_ID_ENV,
+        OUTER_SELECTION_FLAG_ENV,
         "COLUMNS",
         "LINES",
         # ASH's own settings.
@@ -4761,6 +4818,7 @@ def _assemble_run_command(
     require_scanner_selection: str | None = None,
     log_level: AshLogLevel | str | None = None,
     outer_run_id: str | None = None,
+    outer_selection_flag: str | None = None,
     environment_names: List[str] | None = None,
     env_file: Path | None = None,
     reads: OperatorConfigReads | None = None,
@@ -4799,6 +4857,9 @@ def _assemble_run_command(
             ``--workspace-config``.
         outer_run_id: Handed to the in-container run, which writes it into its
             results file when it completes (utils/inner_run_outcome.py).
+        outer_selection_flag: The flag the host's selection was given as, set for
+            the scan inside when it is handed the names under another flag, so it
+            names that one (scanner_selection.OUTER_SELECTION_FLAG_ENV).
         environment_names: The variables the operator's config files read
             (:func:`operator_environment_names`), passed by name: the runner reads
             each value from its own environment.
@@ -4863,6 +4924,10 @@ def _assemble_run_command(
             cmd.extend(["-e", f"{OUTER_RUN_ID_ENV}={outer_run_id}"])
         else:
             cmd.extend(["-e", OUTER_RUN_ID_ENV])
+    if outer_selection_flag is not None:
+        # By value, through a wrapper or not: a flag's name is no secret, and a
+        # wrapper need not pass this process's environment on.
+        cmd.extend(["-e", f"{OUTER_SELECTION_FLAG_ENV}={outer_selection_flag}"])
 
     # The mounted directory within its repository, worked out here because inside
     # the container it is always /src and git there sees only the mount (see
@@ -5026,19 +5091,30 @@ def _assemble_run_command(
     cmd.append(image_name)
     cmd.append("ash")
 
-    # Core ASH path arguments. In workspace mode --source-dir is omitted, because
-    # it is mutually exclusive with --workspace and the workspace root is already
-    # the mount point.
+    # Core ASH path arguments. In workspace mode there is no source directory: the
+    # workspace root is already the mount point, and the workspace file is the
+    # argument of the `workspace` subject, `scan workspace /src/<file>`. A directory
+    # scan is `scan fs /src`. Neither is given --changed-files-only or --base-ref: this
+    # function forwards no such scope, so the host refuses it with --mode container
+    # before anything is built (cli/scan.py,
+    # _refuse_changed_files_only_in_container_mode) instead of reporting every finding
+    # for a scan that asked for the changed files.
     if workspace_relative_file is not None:
         cmd.extend(
-            ["--workspace", f"/src/{workspace_relative_file}", "--output-dir", "/out"]
+            [
+                "scan",
+                "workspace",
+                f"/src/{workspace_relative_file}",
+                "--output-dir",
+                "/out",
+            ]
         )
         if inner_workspace_config is not None:
             cmd.extend(["--workspace-config", inner_workspace_config])
         if allow_missing_projects:
             cmd.append("--allow-missing-projects")
     else:
-        cmd.extend(["--source-dir", "/src", "--output-dir", "/out"])
+        cmd.extend(["scan", "fs", "/src", "--output-dir", "/out"])
 
     # Build ash_args from context + parameters
     ash_args: List[str] = []
@@ -5163,12 +5239,19 @@ def _assemble_run_command(
     for override in config_overrides:
         ash_args.extend(["--config-overrides", override])
 
-    if existing_results:
+    if existing_results and workspace_relative_file is None:
         # Truthiness here and truthiness in _discard_prior_run_artifacts, which grants the
         # matching exemption from the pre-run cleanup. The two have to agree on the empty
         # string or it falls between them: the host would keep a previous run's results
         # file for an inner scan that was never asked to read it, and then read that file
         # back as this invocation's own.
+        #
+        # They agree on a workspace too (_inner_scan_reads_saved_results, which the
+        # cleanup asks of the options): a workspace scan is asked to read nothing. Its
+        # executor scans every project afresh (existing_results_path=None for each,
+        # workspace/execution.py) and `ash scan workspace` has no such option, so the
+        # flag would end the scan inside with a usage error. The host still accepts
+        # --use-existing with a workspace, as it did in 3.8.
         #
         # `--use-existing`, not `--existing-results`. The latter is not declared anywhere
         # on the CLI -- it exists only as a local variable in cli/scan.py, where
@@ -5379,6 +5462,7 @@ def run_ash_container(
     add_scanners: List[str] | None = None,
     require_scanner_selection: str | None = None,
     outer_run_id: str | None = None,
+    outer_selection_flag: str | None = None,
     reads: OperatorConfigReads | None = None,
 ):
     """Build and run the ASH container image.
@@ -5421,6 +5505,8 @@ def run_ash_container(
             mounted and forwarded as ``--workspace-config``.
         outer_run_id: Handed to the in-container run, which writes it into its
             results file when it completes (utils/inner_run_outcome.py).
+        outer_selection_flag: Forwarded to the run command; see
+            _assemble_run_command.
         ignore_suppressions: Forwarded to the in-container invocation, so its
             scanners read the files under ignore paths.
 
@@ -5919,6 +6005,7 @@ def run_ash_container(
                     require_scanner_selection=require_scanner_selection,
                     log_level=log_level,
                     outer_run_id=outer_run_id,
+                    outer_selection_flag=outer_selection_flag,
                     environment_names=environment_names,
                     env_file=env_file,
                     reads=reads,

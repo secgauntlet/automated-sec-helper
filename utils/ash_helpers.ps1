@@ -11,8 +11,10 @@ function Invoke-ASH {
     -OutputDir that is reached through a link, a -BuildTarget other than ci or non-root,
     an image name or ASH_BASE_IMAGE_OVERRIDE that starts with '-' or holds a character
     other than A-Z, a-z, 0-9 and . _ : / @ -, an -AshArgs it cannot read, a
-    --workspace or --workspace-config among ASH's arguments (Invoke-ASH scans one
-    directory), no OCI runner, an OCI_RUNNER environment variable that is a relative path
+    workspace scan (the `workspace` subject of `scan`, or --workspace or
+    --workspace-config among ASH's arguments: Invoke-ASH scans one directory), a
+    --archive among the arguments of `scan` (Invoke-ASH has no Python to extract an
+    archive), no OCI runner, an OCI_RUNNER environment variable that is a relative path
     (the same path given as -OCIRunner is used as written), a GITHUB_ACTIONS, TF_BUILD or
     TEAMCITY_VERSION that holds a newline while OCI_RUNNER_WRAPPER is set, and a malformed
     ASH_BASE_OCI_LAYOUT. The exceptions are
@@ -120,10 +122,16 @@ function Invoke-ASH {
     `--quiet`, and `-c` or `--no-color` passes `--no-color`. Every other argument is
     passed through unchanged. ASH's source and output directories reach the
     container as `ASH_SOURCE_DIR` and `ASH_OUTPUT_DIR`, so a subcommand such as
-    `report` can come first. That is also why `--workspace` and `--workspace-config`
-    are refused with exit 3, before anything is built: the scan inside refuses a
-    workspace next to a source directory. Run `ash --mode container --workspace
-    <file>` for a workspace scan.
+    `report` can come first; `scan fs` is given the source directory as its PATH
+    argument, `/src`, instead, unless it names a clone (`--source-git`), an image
+    (`--image`, `--image-archive`, `--image-layout`) or a `--cli-json-input` document,
+    which keep the variable. A workspace scan is refused with exit 3, before anything
+    is built, whether it is asked for with `scan workspace` or with `--workspace` or
+    `--workspace-config`: Invoke-ASH mounts the one directory it scans. Run `ash scan
+    workspace <file> --mode container` for a workspace scan. A `--archive` among the
+    arguments of `scan` is refused the same way: the Python CLI checks and extracts a
+    zip of source code, and Invoke-ASH runs without it. Run `ash scan fs --archive
+    <file>`, with `--mode container` to scan the extracted directory in the container.
 
     The first argument that names an ash subcommand is the subcommand, unless it is
     the value of an ash option that takes one (`--phases report` names no
@@ -785,23 +793,32 @@ function Invoke-ASH {
             # error view: Cc is C0, DEL and C1, so CSI (U+009B) as well as ESC.
             $shownMode = Format-AshShownValue $sandboxMode
             if (@($sandboxModes | Where-Object { [string]::Equals($sandboxMode, $_, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
-                throw "--sandbox $shownMode cannot be used with ASH in a container: the scanners run unsandboxed inside the container. Run 'ash scan --mode local --sandbox $shownMode' to sandbox each scanner, or drop --sandbox."
+                throw "--sandbox $shownMode cannot be used with ASH in a container: the scanners run unsandboxed inside the container. Run 'ash scan fs --mode local --sandbox $shownMode' to sandbox each scanner, or drop --sandbox."
             }
-            throw "--sandbox '$shownMode' cannot be used with ASH in a container: it is not a sandbox mode, and off is the only one a container takes, since the scanners run unsandboxed inside it. To sandbox each scanner, run 'ash scan --mode local --sandbox <mode>' with one of $($sandboxModes -join ', ')."
+            throw "--sandbox '$shownMode' cannot be used with ASH in a container: it is not a sandbox mode, and off is the only one a container takes, since the scanners run unsandboxed inside it. To sandbox each scanner, run 'ash scan fs --mode local --sandbox <mode>' with one of $($sandboxModes -join ', ')."
         }
 
         # A workspace scan is refused over the same words, with exit 3, before anything
-        # is built or mounted. Invoke-ASH scans one directory: the scan inside the
-        # container is given ASH_SOURCE_DIR=/src, which counts as --source-dir and is
-        # refused next to --workspace (exit 4, after the image was built), and
-        # --workspace-config applies only to a workspace scan. `ash --mode container
-        # --workspace <file>` mounts the workspace itself. This pass runs after the
+        # is built or mounted. Invoke-ASH scans one directory: it mounts the directory
+        # it scans, and the scan inside could not be told which workspace config the
+        # repository wrote. This is the refusal of the --workspace and --workspace-config
+        # options, the older spellings of a workspace scan, and, where the subject of
+        # `scan` is found below, of the `workspace` subject itself; `ash scan workspace
+        # <file> --mode container` mounts the workspace. This pass runs after the
         # sandbox pass, as ./ash runs its passes, so an explicit --sandbox other than
         # off is refused with 5 wherever it stands next to a --workspace.
+        $workspaceRefusal = "Invoke-ASH scans one directory and cannot run a workspace scan: it mounts the one directory it scans, and the scan inside could not be told which workspace config the repository wrote. Run ash scan workspace <file> --mode container instead."
+        # The refusal of `scan fs --archive <file>`, thrown where the subject of `scan`
+        # is found below. The archive is checked against its size, name and link rules
+        # and extracted on the host by the Python CLI, and Invoke-ASH runs without it,
+        # so the scan inside would be handed a host path that means nothing there.
+        # `ash scan fs --archive <file> --mode container` extracts the archive and
+        # scans the extracted directory in the container.
+        $archiveRefusal = "Invoke-ASH runs without Python, so it cannot check or extract a source archive. Run ash scan fs --archive <file> instead, with --mode container to scan the extracted directory in the container."
         foreach ($argWord in $ashArgWords) {
             if ($argWord -cin @('--workspace', '--workspace-config') -or $argWord -clike '--workspace=*' -or $argWord -clike '--workspace-config=*') {
                 $global:LASTEXITCODE = $refusalExitCode
-                throw "Invoke-ASH scans one directory and cannot run a workspace scan: the scan inside the container is given --source-dir /src, which it refuses next to --workspace, and it could not be told which workspace config the repository wrote. Run ash --mode container --workspace <file> instead."
+                throw $workspaceRefusal
             }
         }
 
@@ -907,9 +924,25 @@ function Invoke-ASH {
         # tests/unit/test_sandbox_refused_by_every_container_entrypoint.py checks these
         # lists against ./ash's and the real commands and options.
         # BEGIN generated: ps1-subcommands (scripts/generate_wrapper_tables.py)
-        $ashSubcommands = @('scan', 'build-image', 'report', 'diff', 'trend', 'merge', 'results', 'mcp', 'get-genai-guide', 'container', 'config', 'dependencies', 'inspect', 'plugin', 'suppress', 'express')
+        $ashSubcommands = @('scan', 'build-image', 'report', 'merge', 'results', 'mcp', 'get-genai-guide', 'container', 'config', 'dependencies', 'inspect', 'plugin', 'suppress', 'express')
         $ashTakesSandbox = @('scan')
         # END generated: ps1-subcommands
+        # The groups whose command word decides which options apply (`results report`,
+        # `container build`), and the table name each command takes its options under,
+        # as group:command=name. The command is the word right after the group.
+        # BEGIN generated: ps1-option-groups (scripts/generate_wrapper_tables.py)
+        $ashOptionGroups = @('results', 'container')
+        $ashGroupLeafTakers = @('results:report=report', 'results:diff=diff', 'results:trend=trend', 'results:merge=merge', 'results:inspect=inspect', 'container:build=container')
+        # END generated: ps1-option-groups
+        # The subjects `scan` takes. Invoke-ASH names the directory to scan with
+        # -SourceDir, mounted for the scan inside, so a directory written after the
+        # subject (`scan fs ./src`) would be read inside the container, where the host
+        # path means nothing: it is refused below.
+        # BEGIN generated: ps1-scan-subjects (scripts/generate_wrapper_tables.py)
+        $ashScanSubjects = @('fs', 'workspace')
+        $ashScanValueOptions = @('--archive', '--cli-json-input')
+        $ashScanOtherSourceOptions = @('--cli-json-input', '--image', '--image-archive', '--image-layout', '--source-git')
+        # END generated: ps1-scan-subjects
         # The root ash options that take a value, ASH_ROOT_VALUE_OPTIONS in ./ash. A value
         # can be a subcommand's name (`--phases report`, `--source-dir report`), so the
         # word after one of these is the option's value, not the subcommand.
@@ -938,11 +971,18 @@ function Invoke-ASH {
         $subcommandAt = -1
         $subcommand = ''
         $skipValue = $false
+        # Whether a word that is not an option's value is an option that names a source
+        # other than the directory, in front of the subcommand or after it (`--image=x`
+        # is the same word as `--image x`).
+        $scanNamesOtherSource = $false
         for ($i = 0; $i -lt $forwardedAshArgs.Count; $i++) {
             $word = $forwardedAshArgs[$i]
             if ($skipValue) {
                 $skipValue = $false
                 continue
+            }
+            if (($word -creplace '=.*$', '') -cin $ashScanOtherSourceOptions) {
+                $scanNamesOtherSource = $true
             }
             if ($word -cin $ashSubcommands) {
                 $subcommandAt = $i
@@ -964,6 +1004,66 @@ function Invoke-ASH {
                         break
                     }
                 }
+            }
+        }
+        # `scan <subject> <path>`: the directory is -SourceDir here, which is mounted for
+        # the scan inside (given to `scan fs` as /src, its PATH argument, further down).
+        # A path written after the subject would reach the container as a host path it
+        # cannot read, so it is refused, with the refusal code, before anything is built
+        # or mounted. $scanSubjectAt is the subject's index in $forwardedAshArgs.
+        $scanSubject = ''
+        $scanSubjectAt = -1
+        if ($subcommand -ceq 'scan') {
+            $skipValue = $false
+            for ($i = $subcommandAt + 1; $i -lt $forwardedAshArgs.Count; $i++) {
+                $word = $forwardedAshArgs[$i]
+                if ($skipValue) {
+                    $skipValue = $false
+                    continue
+                }
+                if (($word -creplace '=.*$', '') -cin $ashScanOtherSourceOptions) {
+                    $scanNamesOtherSource = $true
+                }
+                if ($word -ceq '--archive' -or $word -clike '--archive=*') {
+                    $global:LASTEXITCODE = $refusalExitCode
+                    throw $archiveRefusal
+                }
+                if ($word -cin $ashRootValueOptions -or $word -cin $ashScanValueOptions) {
+                    $skipValue = $true
+                    continue
+                }
+                if ($word -clike '-*') {
+                    if ($word -cmatch '^-[^-].') {
+                        # Clustered short options, as click reads them: the first
+                        # letter that takes a value takes the rest of the word, or the
+                        # next word when it is last (`-df sarif`).
+                        for ($at = 1; $at -lt $word.Length; $at++) {
+                            $letter = '-' + $word[$at]
+                            if ($letter -cin $ashRootValueOptions -or $letter -cin $ashScanValueOptions) {
+                                $skipValue = ($at + 1 -eq $word.Length)
+                                break
+                            }
+                        }
+                    }
+                    continue
+                }
+                if ($scanSubject -eq '') {
+                    if ($word -cin $ashScanSubjects) {
+                        $scanSubject = $word
+                        $scanSubjectAt = $i
+                        # The workspace subject names a file, not the directory mounted
+                        # here, so it is refused, whatever follows it, as the options
+                        # of that scan are above.
+                        if ($scanSubject -ceq 'workspace') {
+                            $global:LASTEXITCODE = $refusalExitCode
+                            throw $workspaceRefusal
+                        }
+                        continue
+                    }
+                    break
+                }
+                $global:LASTEXITCODE = $refusalExitCode
+                throw "Invoke-ASH mounts the directory it scans from -SourceDir, so 'scan $scanSubject $(Format-AshShownValue $word)' would hand the scan inside the container a host path it cannot read. Give the directory as -SourceDir: Invoke-ASH -SourceDir $(Format-AshShownValue $word) -AshArgs 'scan $scanSubject'."
             }
         }
         # Helpers for the ASH_CONFIG carry below, ports of ./ash's resolve_file and
@@ -1693,7 +1793,7 @@ function Invoke-ASH {
                 $envConfigFlat = $envConfigText.Replace("`r", ' ').Replace("`n", ' ')
                 if ([regex]::IsMatch($envConfigFlat, '(^|[\s{,])["'']?extends["'']?\s*[:=]') -or [regex]::IsMatch($envConfigText, '"[^"\r\n]*\\[^"\r\n]*"[ \t]*:')) {
                     $global:LASTEXITCODE = $refusalExitCode
-                    throw "The ASH_CONFIG file '$(Format-AshShownValue $envConfigGiven)' is outside the source directory and has an extends entry. Invoke-ASH mounts such a config on its own, without the files it extends. Run ash --mode container, which mounts the chain, or put the config inside the source directory."
+                    throw "The ASH_CONFIG file '$(Format-AshShownValue $envConfigGiven)' is outside the source directory and has an extends entry. Invoke-ASH mounts such a config on its own, without the files it extends. Run ash scan fs --mode container, which mounts the chain, or put the config inside the source directory."
                 }
                 $envConfigInner = '/ash-env-config/' + [System.IO.Path]::GetFileName($envConfigReal)
                 $runArgs.Add('--mount')
@@ -1756,7 +1856,35 @@ function Invoke-ASH {
             }
         }
         else {
-            for ($i = 0; $i -le $subcommandAt; $i++) {
+            # `container build` and `results report` are a group and the command under
+            # it, which is the word right after the group, as the CLI reads it. The
+            # group takes no options (`ash container --offline build` is a usage
+            # error), so what Invoke-ASH adds goes after the command word, and the
+            # command decides which options apply through $ashGroupLeafTakers
+            # (`results merge` takes what `merge` takes). A command the table does not
+            # name takes nothing.
+            $insertAfter = $subcommandAt
+            $takerName = $subcommand
+            # The warning below names the command in the words typed: the subcommand,
+            # or the group and the command word after it when the table names that word
+            # (`ash results diff`, `ash container build`), never the taker the table maps
+            # it to (`ash diff`, `ash container`), which is not a command. A command word
+            # the table does not name is not shown.
+            $shownCommand = $subcommand
+            if ($subcommand -cin $ashOptionGroups) {
+                $takerName = ''
+                if ($subcommandAt + 1 -lt $forwardedAshArgs.Count) {
+                    $insertAfter = $subcommandAt + 1
+                    $pairKey = $subcommand + ':' + $forwardedAshArgs[$insertAfter] + '='
+                    foreach ($pair in $ashGroupLeafTakers) {
+                        if ($pair.StartsWith($pairKey, [System.StringComparison]::Ordinal)) {
+                            $takerName = $pair.Substring($pairKey.Length)
+                            $shownCommand = $subcommand + ' ' + $forwardedAshArgs[$insertAfter]
+                        }
+                    }
+                }
+            }
+            for ($i = 0; $i -le $insertAfter; $i++) {
                 $ashArguments.Add($forwardedAshArgs[$i])
             }
             foreach ($group in $ashCmdArgs) {
@@ -1765,18 +1893,41 @@ function Invoke-ASH {
                     # The ASH_CONFIG words exist only for a scan, which takes them all.
                     $ashArguments.AddRange([string[]]$group)
                 }
-                elseif (@($ashOptionSubcommands[$option] -split ' ') -ccontains $subcommand) {
+                elseif (@($ashOptionSubcommands[$option] -split ' ') -ccontains $takerName) {
                     $ashArguments.AddRange([string[]]$group)
                 }
                 elseif ($option -cnotin @('--quiet', '--no-color')) {
                     # --quiet and --no-color have quieted the build and chosen the
                     # terminal already, so only the others are worth a warning.
-                    Write-Warning "ash $subcommand does not take $option, so it is not passed."
+                    Write-Warning "ash $shownCommand does not take $option, so it is not passed."
                 }
             }
-            for ($i = $subcommandAt + 1; $i -lt $forwardedAshArgs.Count; $i++) {
+            for ($i = $insertAfter + 1; $i -lt $forwardedAshArgs.Count; $i++) {
                 $ashArguments.Add($forwardedAshArgs[$i])
             }
+        }
+
+        # The directory mounted at /src is given to `scan fs` as its PATH argument, right
+        # after the subject, so the scan inside reads it from the argument and not from
+        # ASH_SOURCE_DIR, a variable it tells the reader is deprecated as the way to name
+        # what a scan scans. Every other command takes the mount from ASH_SOURCE_DIR as
+        # before: report and merge read it, config reads it as the variable of its own
+        # --source-dir, and the form with no subject (`Invoke-ASH -AshArgs scan`, no
+        # subcommand at all) names its directory that way, since that form refuses a
+        # PATH. So does a scan that names a source other than the directory
+        # ($ashScanOtherSourceOptions: a clone, an image, or a --cli-json-input document,
+        # which can name either): the scan inside refuses a PATH beside a clone, and it
+        # does not count the variable as the only name of the directory then, so it
+        # prints no line about it. The subject is at $scanSubjectAt in $forwardedAshArgs,
+        # and what Invoke-ASH added after the command word moved it by the difference in
+        # length.
+        $sourceDirEnv = @('-e', 'ASH_SOURCE_DIR=/src')
+        $sourcePathAdded = $false
+        if ($subcommand -ceq 'scan' -and $scanSubject -ceq 'fs' -and -not $scanNamesOtherSource) {
+            $scanSubjectInArguments = $scanSubjectAt + ($ashArguments.Count - $forwardedAshArgs.Count)
+            $ashArguments.Insert($scanSubjectInArguments + 1, '/src')
+            $sourceDirEnv = @()
+            $sourcePathAdded = $true
         }
 
         # OCI_RUNNER is what ./ash and the ash CLI read. ASH_OCI_RUNNER, a deprecated name
@@ -2277,8 +2428,9 @@ function Invoke-ASH {
                         # As variables rather than --source-dir and --output-dir ahead of the
                         # caller's arguments, which put options in front of a subcommand
                         # (-AshArgs 'report'). scan reads both; report and merge read
-                        # ASH_OUTPUT_DIR.
-                        "-e", "ASH_SOURCE_DIR=/src"
+                        # ASH_OUTPUT_DIR. `scan fs` is given the source directory as its
+                        # PATH argument instead ($sourceDirEnv is empty then).
+                        $sourceDirEnv
                         "-e", "ASH_OUTPUT_DIR=/out"
                     )
                     $runCmd += $ciRunnerMarkerArgs
@@ -2325,6 +2477,15 @@ function Invoke-ASH {
                     $callerWords = @($ashArguments)
                     if ($subcommand -eq '' -or $subcommand -cin $ashTakesSandbox) {
                         $sandboxOffAt = $subcommandAt + 1
+                        # After the subject when scan is followed by one (`scan fs`), and
+                        # after the PATH argument given to it above, so the scan inside
+                        # reads `scan fs /src --sandbox off ...`.
+                        if ($subcommand -ceq 'scan' -and $sandboxOffAt -lt @($ashArguments).Count -and @($ashArguments)[$sandboxOffAt] -cin $ashScanSubjects) {
+                            $sandboxOffAt++
+                            if ($sourcePathAdded) {
+                                $sandboxOffAt++
+                            }
+                        }
                         $callerWords = @($ashArguments | Select-Object -First $sandboxOffAt) + @('--sandbox', 'off') + @($ashArguments | Select-Object -Skip $sandboxOffAt)
                     }
                     $runCmd += $callerWords
@@ -2515,3 +2676,73 @@ Register-ArgumentCompleter -CommandName Invoke-ASH -ParameterName 'BuildTarget' 
             $_, $_, 'ParameterValue', $_)
     }
 }
+
+# Completes the words Invoke-ASH forwards to ash (-AshArgs and the remaining
+# arguments): the subcommands, the subjects of scan, the options. Generated from the
+# tables the wrapper's parser reads, as the bash completion ./ash prints is.
+# BEGIN generated: ps1-completion (scripts/generate_wrapper_tables.py)
+$ashArgumentCompleter = {
+    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameter)
+    $subcommands = @('scan', 'build-image', 'report', 'merge', 'results', 'mcp', 'get-genai-guide', 'container', 'config', 'dependencies', 'inspect', 'plugin', 'suppress', 'express')
+    $subjects = @('fs', 'workspace')
+    $options = @('--add-scanners', '--all-enabled-plugins', '--all-enabled-scanners', '--allow-in-tree-tools', '--allow-missing-projects', '--allow-stale-content-db', '--annotate-duplicates', '--archive', '--ash-config-from-host', '--ash-plugin-modules', '--ash-revision-to-install', '--base-ref', '--baseline', '--build', '--build-target', '--changed-files-only', '--cleanup', '--cli-json-input', '--color', '--compact-report', '--config', '--config-file-from-another-checkout', '--config-file-from-scanned-repository', '--config-from-scanned-repository', '--config-overrides', '--container-gid', '--container-uid', '--custom-build-arg', '--custom-containerfile', '--debug', '--dry-run', '--exclude-scanners', '--express', '--fail-on-findings', '--fail-on-incomplete-scanners', '--fold-duplicates', '--force', '--format', '--formats', '--full', '--generate-cli-skeleton', '--git-depth', '--git-ref', '--honor-ignore-files', '--ignore-suppressions', '--image', '--image-archive', '--image-layout', '--inspect', '--log-level', '--min-severity', '--mode', '--no-allow-stale-content-db', '--no-build', '--no-cleanup', '--no-color', '--no-express', '--no-fail-on-findings', '--no-fail-on-incomplete-scanners', '--no-honor-ignore-files', '--no-ignore-suppressions', '--no-inspect', '--no-offline', '--no-progress', '--no-quiet', '--no-run', '--no-show-summary', '--no-simple', '--no-use-existing', '--oci', '--oci-runner', '--offline', '--offline-semgrep-rulesets', '--only-scanners', '--output-dir', '--output-format', '--output-formats', '--phases', '--progress', '--python-based-plugins-only', '--python-based-scanners-only', '--python-only', '--quiet', '--require-scanner-selection', '--run', '--runner', '--sandbox', '--scanners', '--shard-count', '--shard-index', '--show-completion', '--show-summary', '--simple', '--source-dir', '--source-git', '--staged', '--strategy', '--use-existing', '--verbose', '--version', '--workspace', '--workspace-config')
+    $valueOptions = @('--add-scanners', '--ash-config-from-host', '--ash-plugin-modules', '--ash-revision-to-install', '--base-ref', '--baseline', '--build-target', '--config', '--config-file-from-another-checkout', '--config-file-from-scanned-repository', '--config-overrides', '--container-gid', '--container-uid', '--custom-build-arg', '--custom-containerfile', '--exclude-scanners', '--format', '--formats', '--git-depth', '--git-ref', '--image', '--image-archive', '--image-layout', '--log-level', '--min-severity', '--mode', '--oci', '--oci-runner', '--offline-semgrep-rulesets', '--only-scanners', '--output-dir', '--output-format', '--output-formats', '--phases', '--require-scanner-selection', '--runner', '--sandbox', '--scanners', '--shard-count', '--shard-index', '--source-dir', '--source-git', '--strategy', '--workspace', '--workspace-config', '-c', '-f', '-g', '-o', '-u', '--archive', '--cli-json-input')
+    if ($parameterName -eq 'AshArgs') {
+        # -AshArgs is one string: complete its last word and keep the rest.
+        $line = "$wordToComplete".Trim([char]39, [char]34)
+        $words = @($line -split '\s+' | Where-Object { $_ -ne '' })
+        if ($line -match '\s$' -or $words.Count -eq 0) {
+            $typed = ''
+            $before = $words
+        }
+        else {
+            $typed = $words[$words.Count - 1]
+            $before = @($words | Select-Object -First ($words.Count - 1))
+        }
+        $lead = if ($before.Count -gt 0) { ($before -join ' ') + ' ' } else { '' }
+    }
+    else {
+        $typed = "$wordToComplete"
+        $all = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { "$_" })
+        if ($all.Count -gt 0 -and $all[$all.Count - 1] -eq $typed) {
+            $before = @($all | Select-Object -First ($all.Count - 1))
+        }
+        else {
+            $before = $all
+        }
+        $lead = ''
+    }
+    if ($before.Count -gt 0 -and $before[$before.Count - 1] -cin $valueOptions) {
+        return
+    }
+    $subcommand = ''
+    $subject = ''
+    $skip = $false
+    foreach ($word in $before) {
+        if ($skip) {
+            $skip = $false
+            continue
+        }
+        if ($word -cin $valueOptions) {
+            $skip = $true
+            continue
+        }
+        if ($subcommand -eq '' -and $word -cin $subcommands) {
+            $subcommand = $word
+            continue
+        }
+        if ($subcommand -eq 'scan' -and $subject -eq '' -and $word -cin $subjects) {
+            $subject = $word
+        }
+    }
+    $candidates = if ($typed -like '-*') { if ($subcommand -eq '' -or $subcommand -eq 'scan') { $options } else { @() } }
+    elseif ($subcommand -eq '') { $subcommands }
+    elseif ($subcommand -eq 'scan' -and $subject -eq '') { $subjects }
+    else { @() }
+    $candidates | Where-Object { $_ -like "$typed*" } | ForEach-Object {
+        [System.Management.Automation.CompletionResult]::new($lead + $_, $_, 'ParameterValue', $_)
+    }
+}
+Register-ArgumentCompleter -CommandName Invoke-ASH -ParameterName 'AshArgs' -ScriptBlock $ashArgumentCompleter
+Register-ArgumentCompleter -CommandName Invoke-ASH -ParameterName 'RemainingAshArgs' -ScriptBlock $ashArgumentCompleter
+# END generated: ps1-completion

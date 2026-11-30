@@ -268,21 +268,24 @@ def _attempt(
         ).rstrip(os.pathsep),
         "ASH_SANDBOX_ESCAPE_SPEC": str(spec_file),
     }
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach this scan beside the scanner it names itself.
+    env.pop("ASH_SCANNERS", None)
     command = [
         _ash_executable(),
         "scan",
-        "--source-dir",
+        "fs",
         str(source),
         "--output-dir",
         str(output),
-        "--scanners",
+        "--add-scanners",
         "sandbox-escape",
         "--sandbox",
         mode,
         "--offline",
         "--no-progress",
-        # An on/off flag: `--fail-on-findings false` is refused, since `ash scan`
-        # takes no extra arguments.
+        # An on/off flag: `--fail-on-findings false` is refused, since `ash scan fs`
+        # takes no argument besides the path.
         "--no-fail-on-findings",
         # The fixture plugin, as an operator installs one. Its module sits in this
         # git checkout, which an in-tree config may not import from.

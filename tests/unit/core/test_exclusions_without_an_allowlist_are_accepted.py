@@ -27,6 +27,10 @@ def project(tmp_path, monkeypatch):
     root = tmp_path / "demo"
     root.mkdir()
     (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would add scanners to the control's selection, so that it
+    # would no longer cancel itself.
+    monkeypatch.delenv("ASH_SCANNERS", raising=False)
     monkeypatch.chdir(root)
     return root
 
@@ -48,11 +52,11 @@ def _scan(root, monkeypatch, *selection_args):
         app,
         [
             "scan",
+            "fs",
+            str(root),
             "--mode",
             "local",
             "--no-progress",
-            "--source-dir",
-            str(root),
             "--output-dir",
             str(root.parent / "out"),
             *selection_args,
@@ -73,7 +77,7 @@ def test_the_control_a_cancelled_selection_is_refused(project, monkeypatch):
     reached, result = _scan(
         project,
         monkeypatch,
-        "--scanners",
+        "--add-scanners",
         "bandit",
         "--exclude-scanners",
         "bandit",

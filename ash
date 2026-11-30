@@ -16,6 +16,12 @@
 
 # Set local variables
 SOURCE_DIR=""
+# YES once --source-dir named the directory, so a PATH after `scan <subject>` is
+# refused next to it; SCAN_SUBJECT is the subject word after scan and SCAN_PATH_SEEN
+# whether its PATH has been read (forward_word, below).
+SOURCE_DIR_GIVEN="NO"
+SCAN_SUBJECT=""
+SCAN_PATH_SEEN="NO"
 # Empty until the source directory is resolved: the default is .ash/ash_output inside
 # the scanned directory, as `ash scan` defaults it, not under the working directory.
 OUTPUT_DIR=""
@@ -62,6 +68,26 @@ refuse() {
 refuse_usage() {
   echo "ERROR: $*" >&2
   exit "${USAGE_ERROR_EXIT}"
+}
+
+# The refusal for a workspace scan, whether it is asked for with the `workspace`
+# subject (`./ash scan workspace <file>`) or with the --workspace and
+# --workspace-config options, its older spellings. This script mounts the one
+# directory it scans, so the scan inside could not be told which workspace config the
+# repository wrote; `ash scan workspace <file> --mode container` mounts the workspace
+# itself. Invoke-ASH refuses the same input in the same words.
+refuse_workspace_scan() {
+  refuse "./ash scans one directory and cannot run a workspace scan: it mounts the one directory it scans, and the scan inside could not be told which workspace config the repository wrote. Run ash scan workspace <file> --mode container instead."
+}
+
+# The refusal for `./ash scan fs --archive <file>`. The archive is checked against its
+# size, name and link rules and extracted on the host by the Python CLI, and this
+# script has no Python to do either, so it would hand the scan inside a host path that
+# means nothing there. `ash scan fs --archive <file> --mode container` extracts the
+# archive and scans the extracted directory in the container. Invoke-ASH refuses the
+# same input in the same words.
+refuse_scan_archive() {
+  refuse "./ash runs without Python, so it cannot check or extract a source archive. Run ash scan fs --archive <file> instead, with --mode container to scan the extracted directory in the container."
 }
 
 # Whether $1 is a path with a directory part that names no place by itself: it is read
@@ -211,10 +237,10 @@ refuse_sandbox_unless_off() {
       return 0
       ;;
     auto | bwrap | firejail | landlock | sandbox-exec)
-      echo "ERROR: --sandbox ${shown_mode} cannot be used with ASH in a container: the scanners run unsandboxed inside the container. Run 'ash scan --mode local --sandbox ${shown_mode}' to sandbox each scanner, or drop --sandbox." >&2
+      echo "ERROR: --sandbox ${shown_mode} cannot be used with ASH in a container: the scanners run unsandboxed inside the container. Run 'ash scan fs --mode local --sandbox ${shown_mode}' to sandbox each scanner, or drop --sandbox." >&2
       ;;
     *)
-      echo "ERROR: --sandbox '${shown_mode}' cannot be used with ASH in a container: it is not a sandbox mode, and off is the only one a container takes, since the scanners run unsandboxed inside it. To sandbox each scanner, run 'ash scan --mode local --sandbox <mode>' with one of auto, bwrap, firejail, landlock, sandbox-exec." >&2
+      echo "ERROR: --sandbox '${shown_mode}' cannot be used with ASH in a container: it is not a sandbox mode, and off is the only one a container takes, since the scanners run unsandboxed inside it. To sandbox each scanner, run 'ash scan fs --mode local --sandbox <mode>' with one of auto, bwrap, firejail, landlock, sandbox-exec." >&2
       ;;
   esac
   exit 5
@@ -355,8 +381,85 @@ require_mountable() {
 # tests/unit/test_sandbox_refused_by_every_container_entrypoint.py checks both
 # lists against the real commands and options.
 # BEGIN generated: sh-subcommands (scripts/generate_wrapper_tables.py)
-ASH_SUBCOMMANDS="scan build-image report diff trend merge results mcp get-genai-guide container config dependencies inspect plugin suppress express"
+ASH_SUBCOMMANDS="scan build-image report merge results mcp get-genai-guide container config dependencies inspect plugin suppress express"
 # END generated: sh-subcommands
+# The groups whose command word decides which options apply (`results report`,
+# `container build`), and the table name each command takes its options under, as
+# group:command=name. The command is the word right after the group, as the CLI reads
+# it.
+# BEGIN generated: sh-option-groups (scripts/generate_wrapper_tables.py)
+ASH_OPTION_GROUPS="results container"
+ASH_GROUP_LEAF_TAKERS="results:report=report results:diff=diff results:trend=trend results:merge=merge results:inspect=inspect container:build=container"
+# END generated: sh-option-groups
+# The subjects `scan` takes (`./ash scan fs [PATH]`). The first word after scan that
+# is not an option or an option's value names one, and the word after that is the
+# directory to scan (forward_word, below). ASH_SCAN_VALUE_OPTIONS are options a
+# subject takes a value for that the root does not, so the word after one is not
+# the directory; ASH_SCAN_OTHER_SOURCE_OPTIONS are the options that name a source
+# other than the directory (a clone, an image, a document that can name either), so a
+# scan that has one is not given the directory as its PATH argument
+# (detect_subcommand, below); ASH_ROOT_OPTIONS is every long option, for the
+# completion function.
+# BEGIN generated: sh-scan-subjects (scripts/generate_wrapper_tables.py)
+ASH_SCAN_SUBJECTS="fs workspace"
+ASH_SCAN_VALUE_OPTIONS="--archive --cli-json-input"
+ASH_SCAN_OTHER_SOURCE_OPTIONS="--cli-json-input --image --image-archive --image-layout --source-git"
+ASH_ROOT_OPTIONS="--add-scanners --all-enabled-plugins --all-enabled-scanners --allow-in-tree-tools --allow-missing-projects --allow-stale-content-db --annotate-duplicates --archive --ash-config-from-host --ash-plugin-modules --ash-revision-to-install --base-ref --baseline --build --build-target --changed-files-only --cleanup --cli-json-input --color --compact-report --config --config-file-from-another-checkout --config-file-from-scanned-repository --config-from-scanned-repository --config-overrides --container-gid --container-uid --custom-build-arg --custom-containerfile --debug --dry-run --exclude-scanners --express --fail-on-findings --fail-on-incomplete-scanners --fold-duplicates --force --format --formats --full --generate-cli-skeleton --git-depth --git-ref --honor-ignore-files --ignore-suppressions --image --image-archive --image-layout --inspect --log-level --min-severity --mode --no-allow-stale-content-db --no-build --no-cleanup --no-color --no-express --no-fail-on-findings --no-fail-on-incomplete-scanners --no-honor-ignore-files --no-ignore-suppressions --no-inspect --no-offline --no-progress --no-quiet --no-run --no-show-summary --no-simple --no-use-existing --oci --oci-runner --offline --offline-semgrep-rulesets --only-scanners --output-dir --output-format --output-formats --phases --progress --python-based-plugins-only --python-based-scanners-only --python-only --quiet --require-scanner-selection --run --runner --sandbox --scanners --shard-count --shard-index --show-completion --show-summary --simple --source-dir --source-git --staged --strategy --use-existing --verbose --version --workspace --workspace-config"
+# END generated: sh-scan-subjects
+# The bash completion function `./ash --show-completion` prints, for hosts with no
+# Python to run the CLI's own completion.
+# BEGIN generated: sh-completion (scripts/generate_wrapper_tables.py)
+print_bash_completion() {
+  cat <<'ASH_BASH_COMPLETION'
+_ash_completion() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" prev="" subcommand="" subject="" word i skip="NO"
+ASH_BASH_COMPLETION
+  printf '  local subcommands="%s"\n' "${ASH_SUBCOMMANDS}"
+  printf '  local subjects="%s"\n' "${ASH_SCAN_SUBJECTS}"
+  printf '  local options="%s"\n' "${ASH_ROOT_OPTIONS}"
+  printf '  local value_options="%s %s"\n' "${ASH_ROOT_VALUE_OPTIONS}" "${ASH_SCAN_VALUE_OPTIONS}"
+  cat <<'ASH_BASH_COMPLETION'
+  if ((COMP_CWORD > 1)); then
+    prev="${COMP_WORDS[COMP_CWORD - 1]}"
+  fi
+  if [[ " ${value_options} " == *" ${prev} "* ]]; then
+    COMPREPLY=()
+    return 0
+  fi
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    word="${COMP_WORDS[i]}"
+    if [[ "${skip}" = "YES" ]]; then
+      skip="NO"
+      continue
+    fi
+    if [[ " ${value_options} " == *" ${word} "* ]]; then
+      skip="YES"
+      continue
+    fi
+    if [[ -z "${subcommand}" && " ${subcommands} " == *" ${word} "* ]]; then
+      subcommand="${word}"
+    elif [[ "${subcommand}" = "scan" && -z "${subject}" && " ${subjects} " == *" ${word} "* ]]; then
+      subject="${word}"
+    fi
+  done
+  COMPREPLY=()
+  if [[ "${cur}" == -* ]]; then
+    if [[ -z "${subcommand}" || "${subcommand}" = "scan" ]]; then
+      COMPREPLY=($(compgen -W "${options}" -- "${cur}"))
+    fi
+  elif [[ -z "${subcommand}" ]]; then
+    COMPREPLY=($(compgen -W "${subcommands}" -- "${cur}"))
+  elif [[ "${subcommand}" = "scan" && -z "${subject}" ]]; then
+    COMPREPLY=($(compgen -W "${subjects}" -- "${cur}"))
+  else
+    local IFS=$'\n'
+    COMPREPLY=($(compgen -d -- "${cur}"))
+  fi
+}
+complete -o default -F _ash_completion ash ./ash
+ASH_BASH_COMPLETION
+}
+# END generated: sh-completion
 # The subcommands whose own -o is NOT the container runtime: get-genai-guide's -o is
 # its --output, config's its --output-dir. After one of these, -o is the
 # subcommand's and is forwarded. After scan, whose -o is the CLI's own alias of
@@ -374,14 +477,42 @@ ASH_DASH_O_IS_THE_SUBCOMMANDS="get-genai-guide config"
 ASH_ROOT_VALUE_OPTIONS="--add-scanners --ash-config-from-host --ash-plugin-modules --ash-revision-to-install --base-ref --baseline --build-target --config --config-file-from-another-checkout --config-file-from-scanned-repository --config-overrides --container-gid --container-uid --custom-build-arg --custom-containerfile --exclude-scanners --format --formats --git-depth --git-ref --image --image-archive --image-layout --log-level --min-severity --mode --oci --oci-runner --offline-semgrep-rulesets --only-scanners --output-dir --output-format --output-formats --phases --require-scanner-selection --runner --sandbox --scanners --shard-count --shard-index --source-dir --source-git --strategy --workspace --workspace-config -c -f -g -o -u"
 # END generated: sh-root-value-options
 
+# Sets OTHER_SOURCE_AT to the index $2 when the word $1, with any `=value` cut off, is
+# an option that names a source other than the directory
+# (ASH_SCAN_OTHER_SOURCE_OPTIONS), and nothing has set it yet. detect_subcommand calls
+# it for every word that is not an option's value, so `--image=app:1` and `--image
+# app:1` are the same word to it.
+note_other_source_option() {
+  if ((OTHER_SOURCE_AT >= 0)); then
+    return 0
+  fi
+  if [[ " ${ASH_SCAN_OTHER_SOURCE_OPTIONS} " == *" ${1%%=*} "* ]]; then
+    OTHER_SOURCE_AT=$2
+  fi
+}
+
 # The first word of ASH_ARG_WORDS that names an ash subcommand, in SUBCOMMAND,
 # with its index in SUBCOMMAND_AT (-1 and "" when none is named), not counting
 # the value of a root option, which can be a command's name (`--phases
 # inspect`, `--config config`). Walks the words the refusals checked and the
-# scan is given.
+# scan is given. When that subcommand is scan, the words after it are read once
+# more: the subject (ASH_SCAN_SUBJECTS) is in SUBJECT, with its index in SUBJECT_AT,
+# the word after it that names a path is at SUBJECT_PATH_AT, the first --archive
+# option is at ARCHIVE_AT, and the first option that names a source other than the
+# directory (ASH_SCAN_OTHER_SOURCE_OPTIONS, before the subject or after it) is at
+# OTHER_SOURCE_AT (each "" or -1 when there is none). These are read from
+# ASH_ARG_WORDS, as the argument loop's words were split, so a scan named inside one
+# quoted argument (`./ash "scan workspace f"`) is read as it is when its words are
+# given one by one. SCAN_SUBJECT is the subject the argument loop read as it went.
 detect_subcommand() {
   SUBCOMMAND=""
   SUBCOMMAND_AT=-1
+  SUBJECT=""
+  SUBJECT_AT=-1
+  SUBJECT_PATH_AT=-1
+  ARCHIVE_AT=-1
+  OTHER_SOURCE_AT=-1
+  SUBJECT_WORD_SEEN="NO"
   SKIP_VALUE="NO"
   for ((ASH_WORD_AT = 0; ASH_WORD_AT < ${#ASH_ARG_WORDS[@]}; ASH_WORD_AT++)); do
     ASH_WORD="${ASH_ARG_WORDS[ASH_WORD_AT]}"
@@ -389,6 +520,7 @@ detect_subcommand() {
       SKIP_VALUE="NO"
       continue
     fi
+    note_other_source_option "${ASH_WORD}" "${ASH_WORD_AT}"
     if [[ " ${ASH_SUBCOMMANDS} " == *" ${ASH_WORD} "* ]]; then
       SUBCOMMAND="${ASH_WORD}"
       SUBCOMMAND_AT=${ASH_WORD_AT}
@@ -410,6 +542,51 @@ detect_subcommand() {
           break
         fi
       done
+    fi
+  done
+  if [[ "${SUBCOMMAND}" != "scan" ]]; then
+    return 0
+  fi
+  # The subject is the first word after scan that is not an option or an option's
+  # value, as the CLI reads it. Options that only a subject takes a value for
+  # (ASH_SCAN_VALUE_OPTIONS) are skipped with their value too, and the walk goes on
+  # to the end for the options that follow the subject.
+  SKIP_VALUE="NO"
+  for ((ASH_WORD_AT = SUBCOMMAND_AT + 1; ASH_WORD_AT < ${#ASH_ARG_WORDS[@]}; ASH_WORD_AT++)); do
+    ASH_WORD="${ASH_ARG_WORDS[ASH_WORD_AT]}"
+    if [[ "${SKIP_VALUE}" = "YES" ]]; then
+      SKIP_VALUE="NO"
+      continue
+    fi
+    note_other_source_option "${ASH_WORD}" "${ASH_WORD_AT}"
+    if [[ "${ASH_WORD}" = "--archive" || "${ASH_WORD}" == --archive=* ]]; then
+      if ((ARCHIVE_AT < 0)); then
+        ARCHIVE_AT=${ASH_WORD_AT}
+      fi
+      if [[ "${ASH_WORD}" = "--archive" ]]; then
+        SKIP_VALUE="YES"
+      fi
+    elif [[ " ${ASH_ROOT_VALUE_OPTIONS} ${ASH_SCAN_VALUE_OPTIONS} " == *" ${ASH_WORD} "* ]]; then
+      SKIP_VALUE="YES"
+    elif [[ "${ASH_WORD}" == -[!-]?* ]]; then
+      for ((ASH_AT = 1; ASH_AT < ${#ASH_WORD}; ASH_AT++)); do
+        if [[ " ${ASH_ROOT_VALUE_OPTIONS} ${ASH_SCAN_VALUE_OPTIONS} " == *" -${ASH_WORD:ASH_AT:1} "* ]]; then
+          if ((ASH_AT + 1 == ${#ASH_WORD})); then
+            SKIP_VALUE="YES"
+          fi
+          break
+        fi
+      done
+    elif [[ "${ASH_WORD}" != -* ]]; then
+      if [[ "${SUBJECT_WORD_SEEN}" = "NO" ]]; then
+        SUBJECT_WORD_SEEN="YES"
+        if [[ " ${ASH_SCAN_SUBJECTS} " == *" ${ASH_WORD} "* ]]; then
+          SUBJECT="${ASH_WORD}"
+          SUBJECT_AT=${ASH_WORD_AT}
+        fi
+      elif ((SUBJECT_AT >= 0 && SUBJECT_PATH_AT < 0)); then
+        SUBJECT_PATH_AT=${ASH_WORD_AT}
+      fi
     fi
   done
 }
@@ -982,7 +1159,7 @@ carry_config_file() {
       flat="${flat#$'\xef\xbb\xbf'}"
       if printf '%s' "${flat}" | grep -Eq '(^|[[:space:].{,])["'"'"']?extends["'"'"']?[[:space:]]*[:=]' \
         || printf '%s' "${flat}" | grep -Eq '"[^"]*\\[^"]*"[[:space:]]*[:=]'; then
-        refuse "The ${label} '$(shown "${given}")' is outside the source directory and has an extends entry. ./ash mounts such a config on its own, without the files it extends. Run ash --mode container, which mounts the chain, or put the config inside the source directory."
+        refuse "The ${label} '$(shown "${given}")' is outside the source directory and has an extends entry. ./ash mounts such a config on its own, without the files it extends. Run ash scan fs --mode container, which mounts the chain, or put the config inside the source directory."
       fi
       kept_output basename -- "${real}"
       CARRIED_INNER="${mount_root}/${OUTPUT_KEPT}"
@@ -1059,6 +1236,36 @@ forward_word() {
     INNER_VALUE_PENDING="NO"
   elif [[ " ${ASH_ROOT_VALUE_OPTIONS} " == *" $1 "* ]]; then
     INNER_VALUE_PENDING="YES"
+  elif [[ "${SUBCOMMAND_WORD}" = "scan" && " ${ASH_SCAN_VALUE_OPTIONS} " == *" $1 "* ]]; then
+    INNER_VALUE_PENDING="YES"
+  elif [[ "${SUBCOMMAND_WORD}" = "scan" && "$1" != -* && "${SCAN_PATH_SEEN}" = "YES" ]]; then
+    # The directory was named already, and `scan <subject>` takes one: the CLI refuses
+    # a second word as an unexpected extra argument. Forwarded, it would be read by
+    # the scan inside as its PATH and win over the mounted directory.
+    refuse_usage "Unexpected extra argument '$(shown "$1")': scan ${SCAN_SUBJECT} takes one directory."
+  elif [[ "${SUBCOMMAND_WORD}" = "scan" && "$1" != -* && "${SCAN_PATH_SEEN}" = "NO" ]]; then
+    # `scan <subject> [PATH]`: the first word after scan that is not an option or an
+    # option's value names the subject (ASH_SCAN_SUBJECTS), and the next one is the
+    # directory to scan. The directory is this script's SOURCE_DIR, as --source-dir
+    # is, and is not forwarded: the scan inside is given the mount as /src, as the PATH
+    # argument of the subject.
+    if [[ "${SCAN_SUBJECT}" = "" ]]; then
+      if [[ " ${ASH_SCAN_SUBJECTS} " == *" $1 "* ]]; then
+        SCAN_SUBJECT="$1"
+      fi
+    elif [[ "${SCAN_SUBJECT}" = "workspace" ]]; then
+      # The word after workspace is the workspace file, not a directory to mount, and
+      # a scan of one is refused below whatever follows, so no later word is read as
+      # a second directory or as a --source-dir to name once.
+      :
+    else
+      if [[ "${SOURCE_DIR_GIVEN}" = "YES" ]]; then
+        refuse_usage "Name the directory once: as the PATH argument of scan ${SCAN_SUBJECT} or with --source-dir, not both."
+      fi
+      SCAN_PATH_SEEN="YES"
+      SOURCE_DIR="$1"
+      return 0
+    fi
   elif [[ " ${ASH_SUBCOMMANDS} " == *" $1 "* ]]; then
     if [[ "${SUBCOMMAND_SEEN}" = "NO" ]]; then
       SUBCOMMAND_WORD="$1"
@@ -1101,7 +1308,11 @@ while (("$#")); do
     --source-dir | --source-dir=*)
       own_value "$1" "$#" "${2-}"
       shift "${OWN_SHIFT}"
+      if [[ "${SCAN_PATH_SEEN}" = "YES" ]]; then
+        refuse_usage "Name the directory once: as the PATH argument of scan ${SCAN_SUBJECT} or with --source-dir, not both."
+      fi
       SOURCE_DIR="${OWN_VALUE}"
+      SOURCE_DIR_GIVEN="YES"
       ;;
     --output-dir | --output-dir=*)
       own_value "$1" "$#" "${2-}"
@@ -1228,6 +1439,13 @@ while (("$#")); do
       (CDPATH="" cd -- "${ASH_ROOT_DIR}" && python -m automated_security_helper.cli.main --version)
       exit "$?"
       ;;
+    # The bash completion function, from the same tables as this parser, for a host
+    # with no Python: `eval "$(./ash --show-completion)"` (not `source <(...)`, which loads
+    # nothing on bash 3.2).
+    --show-completion)
+      print_bash_completion
+      exit 0
+      ;;
     -v)
       if [[ "${SUBCOMMAND_SEEN}" = "YES" ]]; then
         ASH_ARGS="${ASH_ARGS} $1"
@@ -1270,6 +1488,13 @@ while (("$#")); do
       ;;
     --workspace | --workspace=*)
       WORKSPACE_GIVEN="YES"
+      if [[ "${INNER_VALUE_PENDING}" = "YES" ]]; then
+        # The value of the inner option before it, not the option.
+        INNER_VALUE_PENDING="NO"
+      elif [[ "$1" = "--workspace" ]]; then
+        # Its value is the next word, which is not a second scan directory.
+        INNER_VALUE_PENDING="YES"
+      fi
       ASH_ARGS="${ASH_ARGS} $1"
       ;;
     *)
@@ -1292,17 +1517,26 @@ done
 # refusal has passed it; the scan is given these exact words.
 #
 # A workspace scan is refused over the same words, with exit 3, before anything is
-# built or mounted. ./ash scans one directory: the scan inside the container is given
-# ASH_SOURCE_DIR=/src, which counts as --source-dir and is refused next to
-# --workspace (exit 4, after the image was built), and --workspace-config applies
-# only to a workspace scan. `ash --mode container --workspace <file>` mounts the
-# workspace itself.
+# built or mounted. ./ash scans one directory: it mounts the directory it scans, and
+# could not tell the scan inside which workspace config the repository wrote. That
+# covers the `workspace` subject, as the argument loop read it (SCAN_SUBJECT) and as
+# the split words name it (SUBJECT, which also finds it inside one quoted argument),
+# and the --workspace and --workspace-config options, its older spellings. `ash scan
+# workspace <file> --mode container` mounts the workspace itself.
 #
 # The sandbox pass runs over every word before the workspace pass, so an explicit
 # --sandbox other than off is refused as the usage error it is, with 5, wherever it
 # stands next to a --workspace: in one quoted argument, a --workspace ahead of it gave
 # 3 and one after it 5. A separate --sandbox is refused while the options are read,
 # before either pass, and Invoke-ASH runs its passes in the same order.
+#
+# --source-dir is deprecated on `scan <subject>` only. Without a subject the scan inside
+# prints its own one line for the subject-less form, which names the same replacement,
+# so printing this one too would give two lines for one command. A workspace scan is
+# refused, so no line names a replacement for it.
+if [[ "${SOURCE_DIR_GIVEN}" = "YES" && "${SCAN_SUBJECT}" != "" && "${SCAN_SUBJECT}" != "workspace" ]]; then
+  echo "Deprecated: --source-dir is deprecated and will be removed in ASH v4.0. Give the directory as the argument: ./ash scan ${SCAN_SUBJECT} <path>" >&2
+fi
 read -r -d '' -a ASH_ARG_WORDS <<< "${ASH_ARGS}"
 for ((ASH_WORD_AT = 0; ASH_WORD_AT < ${#ASH_ARG_WORDS[@]}; ASH_WORD_AT++)); do
   case "${ASH_ARG_WORDS[ASH_WORD_AT]}" in
@@ -1314,13 +1548,22 @@ for ((ASH_WORD_AT = 0; ASH_WORD_AT < ${#ASH_ARG_WORDS[@]}; ASH_WORD_AT++)); do
       ;;
   esac
 done
+detect_subcommand
+if [[ "${SCAN_SUBJECT}" = "workspace" || "${SUBJECT}" = "workspace" ]]; then
+  refuse_workspace_scan
+fi
 for ASH_WORD in "${ASH_ARG_WORDS[@]}"; do
   case "${ASH_WORD}" in
     --workspace | --workspace=* | --workspace-config | --workspace-config=*)
-      refuse "./ash scans one directory and cannot run a workspace scan: the scan inside the container is given --source-dir /src, which it refuses next to --workspace, and it could not be told which workspace config the repository wrote. Run ash --mode container --workspace <file> instead."
+      refuse_workspace_scan
       ;;
   esac
 done
+# `scan fs --archive <file>` is refused after the workspace passes, so an input that is
+# both is refused as the workspace scan it also is.
+if ((ARCHIVE_AT >= 0)); then
+  refuse_scan_archive
+fi
 
 # An image name that starts with '-' reaches the runner as an option of its own, however
 # it is quoted, so it is refused before anything is created or run. Beyond that, an
@@ -1404,7 +1647,14 @@ if [[ "${NO_RUN}" = "NO" ]]; then
   elif [[ ! -r "${SOURCE_DIR}" || ! -x "${SOURCE_DIR}" ]] || ! resolve_dir "${SOURCE_DIR}"; then
     refuse_usage "Source directory cannot be entered: $(shown "${SOURCE_DIR}")"
   fi
-  require_mountable --source-dir "${SOURCE_DIR}" "${RESOLVED_DIR}"
+  # The refusal names the directory as it was given: the PATH argument when
+  # `scan <subject> PATH` named it (forward_word, above), and --source-dir
+  # otherwise, the default included, which is resolved like a --source-dir.
+  SOURCE_LABEL="--source-dir"
+  if [[ "${SCAN_PATH_SEEN}" = "YES" ]]; then
+    SOURCE_LABEL="The PATH argument of scan ${SCAN_SUBJECT}"
+  fi
+  require_mountable "${SOURCE_LABEL}" "${SOURCE_DIR}" "${RESOLVED_DIR}"
   SOURCE_DIR="${RESOLVED_DIR}"
   # The source directory's physical path, every symlink resolved: the output-directory
   # protections below compare against it, so a link to the source counts.
@@ -2047,8 +2297,10 @@ else
       ASH_READS_STDIN="config:lint config:wizard inspect:findings mcp results:inspect:findings"
       ASH_STDIN_CONDITIONS="config:lint=--fix,--fix-unused/--non-interactive,--yes,-y/--config,--output-dir,--source-dir,-c,-o"
       # END generated: sh-reads-stdin
-      # Run again rather than reused, as below: SUBCOMMAND_AT must index the words as
-      # they stand now.
+      # Run again rather than reused: the config handling above may have replaced the
+      # words of a --config value, which moves a subcommand that stood after them, and
+      # this check and the splices below need SUBCOMMAND_AT to index the words as they
+      # stand now.
       detect_subcommand
       KEEP_STDIN="NO"
       if [[ -n "${SUBCOMMAND}" ]]; then
@@ -2117,16 +2369,53 @@ else
       # BEGIN generated: sh-takes-sandbox (scripts/generate_wrapper_tables.py)
       ASH_TAKES_SANDBOX="scan"
       # END generated: sh-takes-sandbox
-      # Run again rather than reused: the config handling above may have replaced
-      # the words of a --config value, which moves a subcommand that stood after
-      # them, and the splice below needs the index in the words the scan is given.
-      detect_subcommand
+      # A command under a group (`results report`, `container build`) takes what its
+      # table entry takes (ASH_GROUP_LEAF_TAKERS): the command is the word right after
+      # the group, as the CLI reads it, and one the table does not name takes nothing.
+      # Without this, the deprecated `./ash --no-color report` kept --no-color and the
+      # spelling the deprecation names, `./ash --no-color results report`, dropped it.
+      TAKER="${SUBCOMMAND}"
+      if [[ -n "${SUBCOMMAND}" && " ${ASH_OPTION_GROUPS} " == *" ${SUBCOMMAND} "* ]]; then
+        TAKER=""
+        GROUP_LEAF="${SUBCOMMAND}:${ASH_ARG_WORDS[SUBCOMMAND_AT + 1]:-}"
+        for GROUP_PAIR in ${ASH_GROUP_LEAF_TAKERS}; do
+          if [[ "${GROUP_PAIR%%=*}" = "${GROUP_LEAF}" ]]; then
+            TAKER="${GROUP_PAIR#*=}"
+          fi
+        done
+      fi
       ASH_FLAG_ARGS=""
-      if [[ -n "${QUIET_ARG}" ]] && [[ -z "${SUBCOMMAND}" || " ${ASH_TAKES_QUIET} " == *" ${SUBCOMMAND} "* ]]; then
+      if [[ -n "${QUIET_ARG}" ]] && [[ -z "${SUBCOMMAND}" || " ${ASH_TAKES_QUIET} " == *" ${TAKER} "* ]]; then
         ASH_FLAG_ARGS="${ASH_FLAG_ARGS} ${QUIET_ARG}"
       fi
-      if [[ -n "${NO_COLOR_ARG}" ]] && [[ -z "${SUBCOMMAND}" || " ${ASH_TAKES_COLOR} " == *" ${SUBCOMMAND} "* ]]; then
+      if [[ -n "${NO_COLOR_ARG}" ]] && [[ -z "${SUBCOMMAND}" || " ${ASH_TAKES_COLOR} " == *" ${TAKER} "* ]]; then
         ASH_FLAG_ARGS="${ASH_FLAG_ARGS} ${NO_COLOR_ARG}"
+      fi
+      # The directory mounted at /src is given to `scan fs` as its PATH argument,
+      # right after the subject, so the scan inside reads it from the argument and not
+      # from ASH_SOURCE_DIR, a variable it tells the reader is deprecated as the way to
+      # name what a scan scans. Every other command takes the mount from
+      # ASH_SOURCE_DIR as before: report and merge read it, config reads it as the
+      # variable of its own --source-dir, and the form with no subject (`./ash scan`,
+      # `./ash --scanners bandit`) names its directory that way, since that form
+      # refuses a PATH. A scan whose words already hold a path after the subject (one
+      # typed inside a single quoted argument) is left as it was typed, with the
+      # variable. So is a scan that names a source other than the directory
+      # (ASH_SCAN_OTHER_SOURCE_OPTIONS: a clone, an image, or a --cli-json-input
+      # document, which can name either): the scan inside refuses a PATH beside a
+      # clone, and it does not count the variable as the only name of the directory
+      # then, so it prints no line about it.
+      SOURCE_DIR_RUN_ARGS=(-e "ASH_SOURCE_DIR=/src")
+      SOURCE_PATH_ADDED="NO"
+      if [[ "${SUBCOMMAND}" = "scan" && "${SUBJECT}" = "fs" ]] && ((SUBJECT_PATH_AT < 0 && OTHER_SOURCE_AT < 0)); then
+        AFTER_SUBJECT_AT=$((SUBJECT_AT + 1))
+        ASH_ARG_WORDS=(
+          "${ASH_ARG_WORDS[@]:0:AFTER_SUBJECT_AT}"
+          /src
+          "${ASH_ARG_WORDS[@]:AFTER_SUBJECT_AT}"
+        )
+        SOURCE_DIR_RUN_ARGS=()
+        SOURCE_PATH_ADDED="YES"
       fi
       # --sandbox off goes right after the command word, or before every word when
       # no command is named, never after the caller's words: there a `--` would make
@@ -2140,6 +2429,15 @@ else
       ASH_RUN_WORDS=("${ASH_ARG_WORDS[@]}")
       if [[ -z "${SUBCOMMAND}" || " ${ASH_TAKES_SANDBOX} " == *" ${SUBCOMMAND} "* ]]; then
         SANDBOX_OFF_AT=$((SUBCOMMAND_AT + 1))
+        # After the subject when scan is followed by one (`scan fs`), and after the
+        # PATH argument given to it above, so the scan inside reads
+        # `scan fs /src --sandbox off ...`.
+        if [[ "${SUBCOMMAND}" = "scan" && -n "${ASH_ARG_WORDS[SANDBOX_OFF_AT]:-}" && " ${ASH_SCAN_SUBJECTS} " == *" ${ASH_ARG_WORDS[SANDBOX_OFF_AT]} "* ]]; then
+          SANDBOX_OFF_AT=$((SANDBOX_OFF_AT + 1))
+          if [[ "${SOURCE_PATH_ADDED}" = "YES" ]]; then
+            SANDBOX_OFF_AT=$((SANDBOX_OFF_AT + 1))
+          fi
+        fi
         # --offline is this script's option too, read by the argument loop and not
         # forwarded: it cut the container's network and set the image's build
         # argument, but told the scan nothing, so with --no-build and an image built
@@ -2162,7 +2460,9 @@ else
       # arguments (`./ash report`) would otherwise be refused, because ash passes an
       # option given before a subcommand on to it only when it takes the option, and
       # only scan takes --source-dir. scan, report and merge read the variables;
-      # anything set on the command line still wins over them.
+      # anything set on the command line still wins over them. `scan fs` is given the
+      # source directory as its PATH argument instead (SOURCE_DIR_RUN_ARGS, above),
+      # unless it names another source.
       # The image name is quoted, here and in the build, as is the build target that
       # names its default: either is the caller's value, and unquoted, a value with
       # spaces gave the runner options of its own (`-e ASH_CONFIG=...`) or gave the
@@ -2178,7 +2478,7 @@ else
           -e "ASH_ACTUAL_SOURCE_DIR=${SOURCE_DIR}"
           -e "ASH_ACTUAL_OUTPUT_DIR=${OUTPUT_DIR}"
           -e "ASH_DEBUG=${DEBUG}"
-          -e "ASH_SOURCE_DIR=/src"
+          "${SOURCE_DIR_RUN_ARGS[@]}"
           -e "ASH_OUTPUT_DIR=/out"
           --mount source="${SOURCE_DIR}",type=bind,destination=/src,readonly
           --mount source="${OUTPUT_DIR}",type=bind,destination=/out

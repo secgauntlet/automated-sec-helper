@@ -184,19 +184,22 @@ def _scan(tmp_path: Path, mode: str) -> dict:
         env.update(TEMP=str(temp_root), TMP=str(temp_root), USERPROFILE=str(home))
     env = stand_in_env(uv_bin, uv_log, env)
     env.pop("ASH_OFFLINE", None)
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach this scan beside the scanner it names itself.
+    env.pop("ASH_SCANNERS", None)
     command = [
         sys.executable,
         "-I",
         "-c",
         importing_this_checkout(ASH_DRIVER),
         "scan",
-        "--source-dir",
+        "fs",
         str(source),
         "--output-dir",
         str(output),
         "--mode",
         "local",
-        "--scanners",
+        "--add-scanners",
         "snyk-code",
         "--ash-plugin-modules",
         "automated_security_helper.plugin_modules.ash_snyk_plugins",

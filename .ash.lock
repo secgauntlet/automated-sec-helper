@@ -46,7 +46,7 @@
           "symbol": "_validate_zip_member"
         }
       ],
-      "sha256": "078207fa4948d3ab40e71d50fb96ec57a631b38f6606e755360568d10dc465a5"
+      "sha256": "2bf6318ef1bfc55c8b9caa555f483497c9d5cb6b8d19c1d11c651308ed209d07"
     },
     "automated_security_helper/interactions/run_ash_container.py": {
       "created": "2026-11-25T17:02:59Z",
@@ -56,7 +56,7 @@
           "symbol": "_write_env_file"
         }
       ],
-      "sha256": "0b8ab736351963bf18f832982fab78936c9d3c20eefb18c51bfdf37b0ef8d8ac"
+      "sha256": "1808ff418c4d5fcfe9417c5e4165074ffdae5336df29557399ee37b767cdf09a"
     },
     "automated_security_helper/interactions/run_ash_nix.py": {
       "created": "2026-11-25T17:03:24Z",
@@ -66,7 +66,7 @@
           "symbol": "shown_flake_ref"
         }
       ],
-      "sha256": "60acdaf18deb0a27bad439a016e1d23fecb5704c98354a92ee3b6185ae719ec9"
+      "sha256": "4d817927b35f77f9d2ca1d6180d11187304aa6c8d7943797a65fe8e264cbd835"
     },
     "automated_security_helper/plugin_modules/ash_builtin/scanners/npm_audit_scanner.py": {
       "created": "2026-11-25T17:03:12Z",
@@ -166,7 +166,7 @@
           "symbol": "test_the_scanned_repos_secret_config_cannot_disable_rules"
         }
       ],
-      "sha256": "a06cb16f8d3e36fc1e67842faa92680d0cf2e639b6b349eaad522110bd053c88"
+      "sha256": "a4043126c5f41d04c30d0264f277e5a561066827345919ecdd2f311570efbb3b"
     },
     "tests/snapshot/test_snapshot_normalizer.py": {
       "created": "2026-11-25T17:03:00Z",

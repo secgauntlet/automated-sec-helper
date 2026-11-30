@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A whole ``ash scan`` over a tree whose archives the extraction limits refuse.
+"""A whole ``ash scan fs`` over a tree whose archives the extraction limits refuse.
 
 The unit tests in ``tests/unit/converters/test_archive_converter_limits.py`` drive the
 converter alone, and ``tests/unit/config/test_archive_limits_are_operator_settings.py``
@@ -95,6 +95,9 @@ def scan(tmp_path_factory):
     output = base / "out"
     env = dict(os.environ)
     env.pop("ASH_CONFIG", None)
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach the scan beside the scanner --add-scanners names.
+    env.pop("ASH_SCANNERS", None)
     # Keep the child off the network and away from the caller's terminal settings.
     env.update({"ASH_OFFLINE": "YES", "NO_COLOR": "1", "COLUMNS": "200"})
     # A fixed argv run by the test's own interpreter. `-I` keeps the child's imports
@@ -107,13 +110,13 @@ def scan(tmp_path_factory):
             "-c",
             module_from_this_checkout("automated_security_helper.cli.main"),
             "scan",
-            "--source-dir",
+            "fs",
             str(tree),
             "--output-dir",
             str(output),
             "--mode",
             "local",
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
             "--phases",
             "convert",

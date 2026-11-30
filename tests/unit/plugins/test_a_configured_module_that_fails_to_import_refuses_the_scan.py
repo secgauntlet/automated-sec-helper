@@ -115,6 +115,9 @@ def _ash(packages: Path, args, cwd: Path):
     bin_dir, log = install_stand_in_uv(cwd / "uv-stand-in")
     env = stand_in_env(bin_dir, log, dict(os.environ))
     env.pop("ASH_PLUGIN_MODULES", None)
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach the scan beside the scanner --add-scanners names.
+    env.pop("ASH_SCANNERS", None)
     env.update({"ASH_OFFLINE": "YES", "NO_COLOR": "1", "COLUMNS": "250"})
     return subprocess.run(  # nosec B603 - fixed argv, the test's own interpreter
         [
@@ -138,7 +141,7 @@ def _ash(packages: Path, args, cwd: Path):
 def _scan_args(source: Path, output: Path, *extra: str) -> list:
     return [
         "scan",
-        "--source-dir",
+        "fs",
         str(source),
         "--output-dir",
         str(output),
@@ -180,9 +183,9 @@ def test_a_config_enabled_scanner_of_a_broken_module_refuses_the_scan(
         _scan_args(
             source,
             tmp_path / "out",
-            "--scanners",
+            "--add-scanners",
             "brokendep-scanner",
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
         ),
         cwd=tmp_path,
@@ -213,9 +216,9 @@ def test_a_mixed_selection_with_the_broken_module_refuses_too(
         _scan_args(
             source,
             tmp_path / "out",
-            "--scanners",
+            "--add-scanners",
             "brokendep-scanner",
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
         ),
         cwd=tmp_path,
@@ -244,7 +247,7 @@ def test_requesting_only_the_broken_modules_scanner_refuses_in_the_refusals_word
         _scan_args(
             source,
             tmp_path / "out",
-            "--scanners",
+            "--add-scanners",
             "brokendep-scanner",
         ),
         cwd=tmp_path,
@@ -259,7 +262,7 @@ def test_requesting_only_the_broken_modules_scanner_refuses_in_the_refusals_word
 def test_the_default_selection_refuses_with_the_built_ins_disabled(
     plugin_packages, tmp_path
 ):
-    """No --scanners at all: the refusal is selection-independent, so the
+    """No scanner option at all: the refusal is selection-independent, so the
     default selection exits 3 like every other shape. Every built-in scanner is
     disabled in the config, so even the fail-open state would select nothing
     and no real tool can start."""
@@ -310,7 +313,7 @@ def test_a_module_that_crashes_at_import_refuses_the_scan_the_same_way(
         _scan_args(
             source,
             tmp_path / "out",
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
         ),
         cwd=tmp_path,
@@ -336,7 +339,7 @@ def test_requesting_only_an_unknown_scanner_keeps_its_own_refusal(
         _scan_args(
             source,
             tmp_path / "out",
-            "--scanners",
+            "--add-scanners",
             "brokendep-scanner",
         ),
         cwd=tmp_path,
@@ -369,7 +372,7 @@ def test_the_control_scanner_runs_when_its_dependency_is_present(
         _scan_args(
             source,
             output_dir,
-            "--scanners",
+            "--add-scanners",
             "brokendep-scanner",
         ),
         cwd=tmp_path,

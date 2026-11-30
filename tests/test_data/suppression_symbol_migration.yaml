@@ -606,15 +606,17 @@ kept:
 - config: .ash.yaml
   rule_id: threat-filesystem-destruction
   path: deploy/cdk-constructs/test/ash-scan-step.test.ts
-  line_start: 367
-  line_end: 367
+  line_start: 513
+  line_end: 513
+  remeasured_at: 611bad47c73
   kept_because: 'no enclosing named definition: the pinned line sits in a template-literal string or an
     anonymous callback, which the TypeScript grammar does not name'
 - config: .ash.yaml
   rule_id: threat-filesystem-read
   path: deploy/cdk-constructs/test/ash-scan-step.test.ts
-  line_start: 362
-  line_end: 362
+  line_start: 508
+  line_end: 508
+  remeasured_at: 611bad47c73
   kept_because: 'no enclosing named definition: the pinned line sits in a template-literal string or an
     anonymous callback, which the TypeScript grammar does not name'
 - config: .ash.yaml
@@ -684,16 +686,16 @@ kept:
 - config: .ash/.ash_alpha_plugins.yaml
   rule_id: API_KEY_OR_SECRET
   path: Dockerfile
-  line_start: 834
-  line_end: 836
-  remeasured_at: c15148192f4
+  line_start: 840
+  line_end: 842
+  remeasured_at: b6f2c02e4f1
   kept_because: no symbol grammar for this file type
 - config: .ash/.ash_alpha_plugins.yaml
   rule_id: API_KEY_OR_SECRET
   path: automated_security_helper/assets/Dockerfile
-  line_start: 834
-  line_end: 836
-  remeasured_at: c15148192f4
+  line_start: 840
+  line_end: 842
+  remeasured_at: b6f2c02e4f1
   kept_because: no symbol grammar for this file type
 - config: .ash/.ash_alpha_plugins.yaml
   rule_id: API_KEY_OR_SECRET

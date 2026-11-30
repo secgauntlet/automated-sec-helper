@@ -115,17 +115,17 @@ def _scan(repo: Path, output: Path, mode: str, env: dict) -> set:
         [
             str(ash if ash.exists() else shutil.which("ash")),
             "scan",
-            "--source-dir",
+            "fs",
             str(repo),
             "--output-dir",
             str(output),
-            "--scanners",
+            "--add-scanners",
             "trivy-repo",
             "--sandbox",
             mode,
             "--no-progress",
-            # An on/off flag: `--fail-on-findings false` is refused, since `ash scan`
-            # takes no extra arguments.
+            # An on/off flag: `--fail-on-findings false` is refused, since `ash scan fs`
+            # takes no argument besides the path.
             "--no-fail-on-findings",
             "--config-overrides",
             "ash_plugin_modules=[automated_security_helper.plugin_modules.ash_trivy_plugins]",
@@ -181,6 +181,9 @@ def test_a_jar_and_a_stale_java_database_change_nothing_in_the_sandbox(
         "HOME": os.environ.get("HOME", str(tmp_path)),
     }
     env.pop("ASH_OFFLINE", None)
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach both scans beside the scanner they name themselves.
+    env.pop("ASH_SCANNERS", None)
 
     # Sandboxed first: it is the run that has to get trivy's database prepared.
     boxed = _scan(repo, tmp_path / "out-boxed", backend, env)

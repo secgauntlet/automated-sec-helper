@@ -6,7 +6,7 @@ for each run after the first, how many findings per scanner and severity are new
 over, fixed, and unobserved; which findings have been open longest; and where a carried
 finding's severity or suppression changed. It runs no scan and writes nothing.
 
-The top-level spelling `ash trend` still works and prints a deprecation warning; see
+`ash results trend` is the command's only spelling; see
 [The `ash results` command group](read-results.md#results-group).
 
 ASH keeps one run in its output directory: the next scan replaces it. A series therefore
@@ -75,9 +75,9 @@ These runs add none:
   SIGTERM to `ash scan`. A record already written for it is removed, unless git tracks
   it or `history/` is in a git repository whose index git cannot list;
 - a scan that fails after its scan phase, which leaves its results file but no record;
-- `ash scan --use-existing`, which runs only the report phase;
+- `ash scan fs --use-existing`, which runs only the report phase;
 - the runs a comparison would refuse: an un-merged shard, the combined results of an
-  `ash --workspace` scan, a `--changed-files-only` run, and a run filtered by `--baseline`.
+  `ash scan workspace` scan, a `--changed-files-only` run, and a run filtered by `--baseline`.
   With the history on, a shard or a filtered scan logs a warning that starts
   `This run is not recorded in the history:`.
 

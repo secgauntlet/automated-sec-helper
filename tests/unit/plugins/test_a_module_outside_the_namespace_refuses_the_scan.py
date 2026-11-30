@@ -40,6 +40,9 @@ def planted_modules(tmp_path, monkeypatch):
     """Two importable modules on sys.path, each writing a marker when imported."""
     monkeypatch.setenv("COLUMNS", "400")
     monkeypatch.setenv("NO_COLOR", "1")
+    # A caller's ASH_SCANNERS, the environment variable of the deprecated
+    # --scanners, would reach the in-process scan beside --add-scanners.
+    monkeypatch.delenv("ASH_SCANNERS", raising=False)
     monkeypatch.chdir(tmp_path)
     modules = tmp_path / "modules"
     modules.mkdir()
@@ -63,13 +66,13 @@ def _scan(tmp_path, entries: str):
         app,
         [
             "scan",
-            "--source-dir",
+            "fs",
             str(source),
             "--output-dir",
             str(tmp_path / "out"),
             "--no-progress",
             "--python-based-plugins-only",
-            "--scanners",
+            "--add-scanners",
             "detect-secrets",
             "--ash-plugin-modules",
             entries,

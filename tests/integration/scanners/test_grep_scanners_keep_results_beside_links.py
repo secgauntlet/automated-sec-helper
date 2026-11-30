@@ -4,7 +4,7 @@
 """semgrep and opengrep still scan a project that holds a link named like itself.
 
 The project is a directory inside a git work tree (as a workspace project, or any
-``--source-dir`` below a checkout's root, is) and holds ``sub/proj``, a link out of
+``ash scan fs`` PATH below a checkout's root, is) and holds ``sub/proj``, a link out of
 the tree named like the project directory. ASH used to pass such a link's name in
 ``--exclude`` when nothing below the target had it. semgrep matches ``--exclude``
 against paths below the git work tree's root, so ``proj`` left out the whole
@@ -81,10 +81,13 @@ def scan(tmp_path_factory):
     home = base / "home"
     for directory in (".cache", ".config", ".local/share"):
         (home / directory).mkdir(parents=True)
+    # ASH_SCANNERS is the environment variable of the deprecated --scanners, so a
+    # caller's value would add scanners to the one --add-scanners names.
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("AWS_") and key not in ("ASH_CONFIG", "ASH_BIN_PATH")
+        if not key.startswith("AWS_")
+        and key not in ("ASH_CONFIG", "ASH_BIN_PATH", "ASH_SCANNERS")
     }
     env.update(
         {
@@ -111,7 +114,7 @@ def scan(tmp_path_factory):
             "-I",
             "-c",
             DRIVER,
-            "--source-dir",
+            "fs",
             str(project),
             "--output-dir",
             str(output),
@@ -120,7 +123,7 @@ def scan(tmp_path_factory):
             "--no-progress",
             "--no-fail-on-findings",
             "--no-fail-on-incomplete-scanners",
-            "--scanners",
+            "--add-scanners",
             "semgrep,opengrep",
         ],
         capture_output=True,
