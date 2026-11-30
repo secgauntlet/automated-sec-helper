@@ -521,13 +521,14 @@ def test_an_entry_with_a_command_and_a_url_is_checked_on_both_sides() -> None:
 # The two prefix lists feed their own checks and no other. A check beyond its own
 # that took a listed command or URL as trusted would let a config hide a finding by
 # listing what the finding is about, with no denied option touched. The delivered
-# config policy relies on that: it lets a client set both lists because, against
-# the default (an empty list), a list only reports more (_REVIEWED_OPTIONS in
-# tests/unit/cli/mcp/test_delivered_scanner_exclusions.py). That is a claim about
-# the default, not about a list the operator set: a delivered config replaces the
-# operator's config instead of merging with it. The rows above start from
-# everything off, so none of them could see one check lean on another's option;
-# every row here runs with each check that is on by default.
+# config policy relies on that: it lets a client set both lists because a
+# delivered list flags no fewer entries than the operator's (_REVIEWED_OPTIONS in
+# tests/unit/cli/mcp/test_delivered_scanner_exclusions.py). Against the default,
+# an empty list, a list only reports more; against a list the operator set, the
+# operator's floor (config/restrictions_kept.py) keeps only the delivered entries
+# under the operator's. The rows above start from everything off, so none of them
+# could see one check lean on another's option; every row here runs with each
+# check that is on by default.
 # ---------------------------------------------------------------------------
 
 #: The rules a prefix list exists to raise. A list may add these and nothing else.
@@ -990,3 +991,17 @@ def test_the_scanner_declares_its_register_rows_and_name() -> None:
     assert McpConfigScanner.facets is not None
     assert McpConfigScanner.operational_facets.scanner_name == "mcp-config"
     assert McpConfigScannerConfig().name == "mcp-config"
+
+
+def test_the_scanner_matches_prefixes_with_the_shared_matchers() -> None:
+    """The scanner's URL and command-path checks use the functions the operator's
+    floors for the two prefix lists use, so the two cannot drift apart."""
+    from automated_security_helper.plugin_modules.ash_builtin.scanners import (
+        mcp_config_scanner as scanner,
+    )
+    from automated_security_helper.utils.mcp_config import model
+
+    assert scanner._split_url is model.split_url
+    assert scanner._prefix_matches is model.url_prefix_matches
+    assert scanner._normalized_command_path is model.normalized_command_path
+    assert scanner._path_prefix_matches is model.command_prefix_matches
