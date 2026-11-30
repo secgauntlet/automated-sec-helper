@@ -4964,9 +4964,11 @@ def test_container_mode_runs_the_scan_inside_unsandboxed_and_says_so(
     assert_on_page(
         RUN_IN_A_CONTAINER,
         "The scan inside the container gets `sandbox.mode=off` as its last override, and "
-        "`ash scan --mode container` logs a warning that names the mode, such as `The "
-        "scanner sandbox (bwrap, from sandbox.mode in a config file, --config-overrides or "
-        "the operator's config) is not applied in container mode`.",
+        "`ash scan --mode container` prints a notice on stderr that names the mode, such "
+        "as `The per-scanner sandbox is not applied in container mode, so the container "
+        "is the only boundary around the scanners.` followed by `Found: the scanner "
+        "sandbox was asked for (bwrap, from sandbox.mode in a config file, "
+        "--config-overrides or the operator's config)`.",
     )
     assert_on_page(
         RUN_IN_A_CONTAINER,
@@ -4987,12 +4989,17 @@ def test_container_mode_runs_the_scan_inside_unsandboxed_and_says_so(
     ]
     assert overrides and overrides[-1] == "sandbox.mode=off", inner
     warning = (
-        "The scanner sandbox (bwrap, from sandbox.mode in a config file, "
-        "--config-overrides or the operator's config) is not applied in container mode"
+        "The per-scanner sandbox is not applied in container mode, so the container is "
+        "the only boundary around the scanners."
+    )
+    asked_for = (
+        "Found: the scanner sandbox was asked for (bwrap, from sandbox.mode in a config "
+        "file, --config-overrides or the operator's config)"
     )
     # The log wraps long lines; whitespace is collapsed before matching.
     output = _normalize(result.stdout + result.stderr)
     assert (warning in output) is warned, _output_tail(result)
+    assert (asked_for in output) is warned, _output_tail(result)
     assert ("is not applied in container mode" in output) is warned, _output_tail(
         result
     )
@@ -17984,24 +17991,30 @@ def test_the_extras_table_lists_each_extra_and_what_it_adds() -> None:
     assert "tree-sitter" in extras["symbols"], sorted(extras["symbols"])
 
 
+def _ci_matrix_reader() -> Any:
+    """scripts/_ci_matrix.py, the one expansion of a workflow's matrices, loaded by path."""
+    from tests.utils.ci_matrix_loader import load_ci_matrix
+
+    return load_ci_matrix()
+
+
 def _install_matrix(workflow: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Every job of ``workflow`` that a matrix with a ``method`` key expands to."""
+    """Every job of ``workflow`` that a matrix with a ``method`` key expands to.
+
+    The workflow's full matrix: its manual run, where the pull-request overlay of the
+    ``exclude`` entries is void. The expansion is the shared reader's.
+    """
+    reader = _ci_matrix_reader()
     rows: List[Dict[str, Any]] = []
     for job in workflow["jobs"].values():
         matrix = (job.get("strategy") or {}).get("matrix")
         if not isinstance(matrix, dict) or "method" not in matrix:
             continue
-        assert "include" not in matrix, "expand matrix include entries here first"
-        keys = [k for k in matrix if k != "exclude"]
-        combos = [
-            dict(zip(keys, v)) for v in itertools.product(*(matrix[k] for k in keys))
-        ]
-        excluded = matrix.get("exclude") or []
-        rows += [
-            c
-            for c in combos
-            if not any(all(c.get(k) == v for k, v in e.items()) for e in excluded)
-        ]
+        assert "include" not in matrix, (
+            "an include entry changes the rows this claim reads; check the claim "
+            "against them first"
+        )
+        rows += reader.cells(job, "workflow_dispatch")
     return rows
 
 
