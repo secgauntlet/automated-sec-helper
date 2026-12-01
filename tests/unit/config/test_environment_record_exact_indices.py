@@ -8,6 +8,12 @@ list, so it follows an entry a patch moves. A view of a configuration loaded
 from its files has each reference at the index its file wrote, and with
 ``exact_indices`` it marks that entry alone: an entry beside it that holds the
 same text is shown as it is.
+
+A list the field made of one reference's text (``output_formats: ${VAR}`` holding
+two names) has its reference at the list's own place. A view walks a list that does
+not start with those names as written, and a copy written to be loaded again
+(``whole_only``) writes the reference itself, which loads back as the list, and
+refuses a list that holds an entry past the text's names.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ import pytest
 
 from automated_security_helper.config.environment_record import (
     EnvironmentReference,
+    EnvironmentValueInPath,
     environment_marker,
     record_environment_references,
 )
@@ -91,3 +98,87 @@ def test_by_default_the_reference_matches_any_index():
         "<from ${ASH_PN}>",
     ]
     assert every, "the default changed"
+
+
+FORMATS = "sarif,html"
+
+
+def _made_of_formats() -> EnvironmentReference:
+    """A file's ``output_formats: ${ASH_PN}``, which read ``FORMATS``: the reference
+    is at the list's own place, and the field made two entries of its text."""
+    return EnvironmentReference(("output_formats",), "${ASH_PN}", FORMATS, FORMATS)
+
+
+def test_a_copy_writes_a_list_made_of_one_reference_as_the_reference():
+    data = {"output_formats": ["sarif", "html"]}
+    shown = record_environment_references(
+        data,
+        [_made_of_formats()],
+        mark=lambda text: f"!ENV {text}",
+        whole_only=True,
+    )
+    assert shown["output_formats"] == "!ENV ${ASH_PN}", shown
+
+
+def test_a_copy_refuses_a_list_that_holds_an_entry_past_the_references_text():
+    """Written as names, the entry a later step appended would be the value."""
+    data = {"output_formats": ["sarif", "html", "markdown"]}
+    with pytest.raises(EnvironmentValueInPath) as raised:
+        record_environment_references(
+            data,
+            [_made_of_formats()],
+            mark=lambda text: f"!ENV {text}",
+            whole_only=True,
+        )
+    assert raised.value.variable == "ASH_PN"
+    assert raised.value.key_path == "output_formats"
+
+
+def test_a_view_walks_a_list_that_does_not_start_with_the_references_text():
+    """A later file's list, or a replacing override's, is not what the reference
+    made: it is shown as it was written."""
+    data = {"output_formats": ["markdown"]}
+    shown = record_environment_references(
+        data, [_made_of_formats()], mark=environment_marker
+    )
+    assert shown["output_formats"] == ["markdown"], shown
+
+
+def test_a_client_copy_reads_a_reference_at_its_own_entry_alone():
+    """The copy of a profile a client patched (``anywhere`` False): a reference whose
+    list position is unknown, and whose own entry holds its value, is read into
+    that entry alone, so a client's entry before it that holds the value after a
+    ``/`` is written as it is. The control: every other copy reads the reference
+    by shape and refuses that entry."""
+    data = {"external_reports_to_include": ["/" + VALUE, VALUE]}
+    unknown = _at(("external_reports_to_include", 1))
+    assert unknown.position_unknown
+
+    copied = record_environment_references(
+        data, [unknown], mark=lambda text: text, whole_only=True, anywhere=False
+    )
+
+    # A boolean, so a failure does not print the value.
+    alone = copied["external_reports_to_include"] == ["/" + VALUE, "${ASH_PN}"]
+    assert alone, "the reference was read into another entry"
+    with pytest.raises(EnvironmentValueInPath) as raised:
+        record_environment_references(
+            data, [unknown], mark=lambda text: text, whole_only=True
+        )
+    assert raised.value.key_path == "external_reports_to_include.0"
+
+
+def test_a_client_copy_reads_a_reference_whose_own_entry_lost_it_by_its_shape():
+    """The fallback: where the reference's own entry no longer holds its value (the
+    model moved the value after the patch), the client's copy reads the reference
+    by shape at the other entries, so the value is written as the reference and
+    never as text."""
+    data = {"external_reports_to_include": [VALUE, "other.sarif"]}
+    unknown = _at(("external_reports_to_include", 1))
+
+    copied = record_environment_references(
+        data, [unknown], mark=lambda text: text, whole_only=True, anywhere=False
+    )
+
+    referenced = copied["external_reports_to_include"] == ["${ASH_PN}", "other.sarif"]
+    assert referenced, "the value was written as text"

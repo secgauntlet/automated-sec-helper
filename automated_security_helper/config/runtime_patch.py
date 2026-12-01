@@ -66,11 +66,13 @@ from automated_security_helper.config.ash_config import (
     ALWAYS_DENIED_PATHS,
     AshConfig,
     RuntimeOverridesConfig,
+    list_made_of,
     plugin_key_lookup_names,
     reduced_plugin_name,
 )
 from automated_security_helper.config.environment_record import (
     ENVIRONMENT_VALUE_SHOWN,
+    UNKNOWN_INDEX,
     EnvironmentReference,
     _bare,
     with_environment_values_shown,
@@ -1040,15 +1042,20 @@ def config_document_denials(
     document holds as the operator's own reference. ``own_references`` are the
     references a copy of the operator's profile was filled from, each at the
     place the fill read it (``environment_record.fill_environment_references``;
-    ``ResolvedConfigDocument.filled_references``), so the document holds the
-    operator's value there and not one it chose. A reference counts only when
-    ``document_path`` is given and the reference's ``origin`` names that
+    ``ResolvedConfigDocument.filled_references``). The fill puts in the value of
+    every reference the load kept, one a later file wrote over included, so the
+    document holds the operator's value, and not one it chose, only where the
+    reference produced the value ``config`` has there. A reference counts only
+    when ``document_path`` is given and the reference's ``origin`` names that
     document; any other is ignored. The leaf is the operator's own reference when
-    ``config`` recorded exactly one reference text at its place and the
-    document's references at exactly that pointer, in the document's keys, have
-    that text and no other. Two texts at one place, a reference at another place
-    or under another spelling of the section, and a reference inside a list entry
-    never qualify, and the leaf stays refused.
+    ``config`` recorded exactly one reference text at its place, the record of
+    ``config`` itself names a reference with that text there (a value rewrite,
+    which the load makes only for a reference whose value the configuration
+    holds), and the document's references at exactly that pointer, in the
+    document's keys, have that text and no other. Two texts at one place, a
+    reference a later file wrote over, a reference at another place or under
+    another spelling of the section, and a reference inside a list entry never
+    qualify, and the leaf stays refused.
 
     A write at or under a pattern in ``exempt`` is not checked against
     ``denied_paths``, though value patterns still apply to it. A write at or
@@ -1121,8 +1128,9 @@ def config_document_denials(
             # A leaf whose trusted value came from the environment gets no
             # exemption in either comparison: an equal value there is the one
             # oracle a denied field must not answer. Unless the document holds
-            # the operator's own reference there, whose value the fill put in
-            # and the document did not choose.
+            # the operator's own reference there, the one that produced the
+            # trusted value, whose value the fill put in and the document did
+            # not choose.
             environment_read = kind != "key" and _covered(
                 environment_pointers, path, plugin_keys
             )
@@ -1160,33 +1168,57 @@ def _text_written(record: Any) -> str:
     return _bare(written) if isinstance(written, str) else ""
 
 
+class _PlaceTexts(NamedTuple):
+    """The reference texts the trusted config's files wrote at one place."""
+
+    #: Every distinct text, whichever file wrote it: a base's reference that a
+    #: later file wrote over is among them.
+    written: Tuple[str, ...]
+    #: The texts among them that the configuration's own record names for the
+    #: place (a value rewrite of ``_written_references``). The load makes one only
+    #: for a reference whose value the configuration holds there. A reference that
+    #: a later file of the chain, an operator's overlay or a replacing override
+    #: wrote over stays among the reads, so redaction still masks its value, and
+    #: has none.
+    held: FrozenSet[str]
+
+
 def _environment_read_texts(
     config: AshConfig, dump: Dict[str, Any]
-) -> Dict[str, Tuple[str, ...]]:
+) -> Dict[str, _PlaceTexts]:
     """The JSON pointers, in ``dump``'s keys, of the values ``config``'s files read
-    from the environment, each with the distinct texts the files wrote there: the
-    leaves ``config_document_denials``' repeat exemption never applies to, and
-    what could stand for the operator's own reference at each.
+    from the environment, each with the distinct texts the files wrote there and
+    the ones the configuration's record holds there: the leaves
+    ``config_document_denials``' repeat exemption never applies to, and what could
+    stand for the operator's own reference at each.
 
     From the record's value rewrites (``_written_references``) and the
     references the load kept (``_environment_references``), each placed in the
     dump as a runtime patch's pointers name it (config_validator.dumped_path). A
     reference with no place in the dump names no leaf. A base and the file that
-    extends it can both read one field, each with its own text.
+    extends it can both read one field, each with its own text. Only a rewrite
+    says the configuration holds a reference's value at the place, so only its
+    text is ``held``: a reference the load kept for the reads alone, because a
+    later file wrote the place over, is in ``written`` and nowhere else.
     """
     from automated_security_helper.config.config_validator import dumped_path
 
-    found: List[Tuple[Tuple[Any, ...], str]] = []
+    found: List[Tuple[Tuple[Any, ...], str, bool]] = []
     for rewrite in getattr(config, "_written_references", None) or []:
         if getattr(rewrite, "kind", None) == "value":
-            found.append((tuple(rewrite.path), _text_written(rewrite)))
+            found.append((tuple(rewrite.path), _text_written(rewrite), True))
     for reference in getattr(config, "_environment_references", None) or ():
         if not getattr(reference, "key", False):
             found.append(
-                (tuple(getattr(reference, "path", ()) or ()), _text_written(reference))
+                (
+                    tuple(getattr(reference, "path", ()) or ()),
+                    _text_written(reference),
+                    False,
+                )
             )
     texts: Dict[str, List[str]] = {}
-    for path, text in found:
+    held: Dict[str, Set[str]] = {}
+    for path, text, in_the_record in found:
         if not path:
             continue
         at = dumped_path(config, dump, path)
@@ -1197,7 +1229,12 @@ def _environment_read_texts(
             here = texts.setdefault(pointer, [])
             if text not in here:
                 here.append(text)
-    return {pointer: tuple(here) for pointer, here in texts.items()}
+            if in_the_record:
+                held.setdefault(pointer, set()).add(text)
+    return {
+        pointer: _PlaceTexts(tuple(here), frozenset(held.get(pointer, ())))
+        for pointer, here in texts.items()
+    }
 
 
 def _own_reference_texts(
@@ -1231,7 +1268,7 @@ def _own_reference_texts(
 
 def _holds_the_operators_reference(
     pointer: str,
-    environment_texts: Mapping[str, Sequence[str]],
+    environment_texts: Mapping[str, _PlaceTexts],
     own_texts: Mapping[str, AbstractSet[str]],
     plugin_keys: PluginKeys,
 ) -> bool:
@@ -1239,23 +1276,31 @@ def _holds_the_operators_reference(
 
     The trusted config's files wrote exactly one reference text at the place
     ``pointer`` names (``environment_texts``, matched as pointers are equal under
-    every spelling a denial reads: not a pointer above it, nor one below it), and
-    the document's own references at exactly ``pointer`` (``own_texts``) wrote
-    that text and no other. The leaf then holds the value the fill read for that
-    reference, which is the operator's. A place with two texts (a base and the
-    file that extends it each read the field) or none, and a place the document's
-    references name under another spelling, never qualify.
+    every spelling a denial reads: not a pointer above it, nor one below it), the
+    configuration's own record of the place names that text (``held``), and the
+    document's own references at exactly ``pointer`` (``own_texts``) wrote that
+    text and no other. The leaf then holds the value the fill read for the
+    reference that produced the value the configuration has there, which is the
+    operator's.
+
+    The record is what says the reference produced that value. The fill reads
+    every reference the load kept, one a later file wrote over included, and the
+    value of that one is not the configuration's: a leaf that holds it and is not
+    refused answers whether it equals what the later file wrote. So a text that
+    is not ``held`` never qualifies, however it matches. Neither does a place with
+    two texts (a base and the file that extends it each read the field) or none,
+    or one the document's references name under another spelling.
     """
     own = own_texts.get(pointer)
     if not own:
         return False
-    trusted = {
-        text
-        for known, texts in environment_texts.items()
-        if _same_place(known, pointer, plugin_keys)
-        for text in texts
-    }
-    return len(trusted) == 1 and own == trusted
+    written: Set[str] = set()
+    held: Set[str] = set()
+    for known, texts in environment_texts.items():
+        if _same_place(known, pointer, plugin_keys):
+            written.update(texts.written)
+            held.update(texts.held)
+    return len(written) == 1 and own == written and written <= held
 
 
 def _built_in_reporter_names() -> frozenset:
@@ -1517,6 +1562,19 @@ def apply_runtime_patch(
     violation raises `RuntimePatchDeniedError` and aborts the entire patch. An op
     that only turns an off-host reporter off is not applied, with a warning
     (``_turns_an_off_host_reporter_off``).
+
+    The base's references follow the ops (``_ReferencesThroughPatch``): a value
+    an op writes over is the client's text from then on, and a ``test`` op reads
+    the configuration as its files wrote it, so it answers whether the client
+    wrote a reference and never whether it guessed a value. That holds for a set
+    member the base read from the environment too (its rewrite is at the
+    unknown index, and follows the set's container): an op that writes at or
+    above the container drops the rewrite, and an op that moves or copies from
+    there, or shifts a list above it, is refused
+    (``SET_READ_FROM_THE_ENVIRONMENT_REFUSAL``). A list a field made of one
+    reference's text (``output_formats: ${VAR}``) follows its own place the same
+    way: an op that writes at or above it makes the list the client's, and an op
+    at one of its entries is refused (``LIST_READ_FROM_THE_ENVIRONMENT_REFUSAL``).
     """
     # First: every other rule names the op's path, and an override's ops name
     # the profile's own keys.
@@ -1682,14 +1740,25 @@ def _goes_into_text(path: str, document: Any) -> bool:
 def _as_written(base: AshConfig, rewrites: Any, document: Any) -> Any:
     """``document`` with each value and key the base read from the environment
     as its file wrote it (record_of_config), at the locations ``rewrites``, the
-    base's references as the ops so far moved them, name."""
+    base's references as the ops so far moved them, name.
+
+    The document is compared and never loaded or validated, so a list a field
+    made of one reference's text (``output_formats: ${VAR}``) is recorded as the
+    reference, as the results file records it (``for_results``): a ``test`` op
+    at the list, or at one of its entries, then answers every guess of the names
+    alike. Recorded as the names, it told a right guess from a wrong one.
+
+    With no rewrite standing (the base has none, or the ops so far dropped the
+    last), the document is still recorded: a string, key or set member that
+    still carries the loader's mark is compared as the reference its own mark
+    carries, as record_of_config writes one no rewrite describes. Given back as
+    it was, such a value was compared as itself, and a ``test`` op there told a
+    right guess from a wrong one."""
     from automated_security_helper.config.config_validator import record_of_config
 
-    if not rewrites:
-        return document
     shim = base.model_copy()
-    shim._written_references = list(rewrites)
-    return record_of_config(shim, document)
+    shim._written_references = list(rewrites or ())
+    return record_of_config(shim, document, for_results=True)
 
 
 class _ReferencesThroughPatch:
@@ -1715,6 +1784,39 @@ class _ReferencesThroughPatch:
     is compared: a default, or any other string equal to a value, is not one of
     the profile's values.
 
+    A set member the base read from the environment has a rewrite at the
+    unknown index (``environment_record.UNKNOWN_INDEX``): a set has no
+    positions, so the rewrite has no dump path and no token, and the record
+    writes its reference over every entry of the container that equals the
+    value (``record_of_config``), a client's own entry included. Such a rewrite
+    is followed by its container's dump path (the rewrite's path without the
+    unknown index) in both trackers. An op that writes at or above the
+    container (an add, a replace or a remove there or above it, or a move's or
+    a copy's target) drops the rewrite, and ``references_in`` leaves its
+    reference out: the container holds the client's text from then on, so a
+    test op reads the client's entry as it is written whatever it equals. An op
+    that moves or copies from at or above the container, or adds or removes an
+    entry of a list on the path above it, is refused (``refuse_a_write_over``):
+    a member moved to another place would carry its mark where no rewrite
+    names it, and a shifted list would leave the container at an index the rule
+    no longer names. Every answer is the same whatever a client's entry equals.
+    A rewrite at the unknown index of a list (an entry a ``patch`` appended, at
+    a position the file could not name) is not followed this way: a client can
+    add entries to that list, so it keeps no place and stays whatever an op
+    writes.
+
+    A list a field made of one reference's text (``output_formats: ${VAR}``)
+    has its rewrite at the list's own place, where the dump holds a list and no
+    string a token could stand in for. It is followed by that place
+    (``_lists``) in both trackers, as a set member is by its container: an op
+    that writes at or above the list drops the rewrite, and ``references_in``
+    leaves its reference out, so the list is the client's text from then on. An
+    op at one of the list's entries, an append included, is refused
+    (``refuse_a_write_over``): every entry is part of the value. Kept whatever an
+    op wrote, the rewrite was recorded as the reference only while the client's
+    list still started with the variable's names, so a test op refused a right
+    guess and bound a wrong one.
+
     ``items`` are the rewrites to follow where they are not the base's own
     (``references_in`` follows the configuration's references this way), and
     ``strict`` False drops a value that moved where its reference did not follow
@@ -1738,8 +1840,34 @@ class _ReferencesThroughPatch:
         self._strict = strict
         #: None when the base has no references to follow.
         self.rewrites: List[Any] | None = rewrites or None
-        # Each rewrite's path in the dump's keys, which an op's pointer names.
-        self._where = [dumped_path(base, dumped, rewrite.path) for rewrite in rewrites]
+        # A rewrite at the unknown index names a set's members, or the entries of
+        # a list at an unknown position (``record_of_config``). Only the first is
+        # followed by its container: nothing can be written below a set, so an op
+        # that writes the container leaves no client entry for the rewrite to
+        # apply to. A client can add entries to a list, so a rewrite at the
+        # unknown index of a list keeps no place, and stays whatever an op writes.
+        containers: Dict[int, Tuple[Any, ...]] = {}
+        for ident, rewrite in enumerate(rewrites):
+            if (
+                rewrite.kind == "value"
+                and rewrite.path
+                and rewrite.path[-1] is UNKNOWN_INDEX
+            ):
+                at = dumped_path(base, dumped, rewrite.path[:-1])
+                if at and isinstance(_node_at(dumped, at), (set, frozenset)):
+                    containers[ident] = at
+        #: The positions in the base's list of the rewrites of a set's members
+        #: (``record_of_config`` applies each to every entry of its container
+        #: that is the value): they carry no token.
+        self._members = set(containers)
+        # Each rewrite's path in the dump's keys, which an op's pointer names:
+        # the set's, for a member's rewrite (None where the dump has no place).
+        self._where = [
+            containers[ident]
+            if ident in containers
+            else dumped_path(base, dumped, rewrite.path)
+            for ident, rewrite in enumerate(rewrites)
+        ]
         # Each rewrite's position in the base's list, kept as rewrites drop.
         self._ids = list(range(len(rewrites)))
         self._shadow: Any = copy.deepcopy(dumped) if rewrites else None
@@ -1750,9 +1878,15 @@ class _ReferencesThroughPatch:
         #: for one, so an op that writes over one is refused instead
         #: (refuse_a_write_over).
         self._typed: List[Tuple[str, ...]] = []
+        #: The positions in the base's list of the rewrites at the place of a
+        #: list a field made of one reference's text: no string token can stand
+        #: in for the list, so the rewrite follows that place, as a set member's
+        #: follows its container (_drop_what_an_op_writes_over,
+        #: _refuse_a_list_entry_written).
+        self._lists: Set[int] = set()
         self._lost = False
         for ident, (rewrite, at) in enumerate(zip(rewrites, self._where)):
-            if at is None:
+            if at is None or ident in self._members:
                 continue
             if rewrite.kind == "value" and at:
                 container = _node_at(self._shadow, at[:-1])
@@ -1763,6 +1897,8 @@ class _ReferencesThroughPatch:
                     self._tokens[token] = ident
                 elif _holds_a_typed_value(container, at[-1]):
                     self._typed.append(tuple(str(part) for part in at))
+                elif _holds_a_list_made_of(rewrite.resolved, container, at[-1]):
+                    self._lists.add(ident)
             elif rewrite.kind == "key":
                 holder = _node_at(self._shadow, at)
                 if isinstance(holder, dict):
@@ -1782,23 +1918,160 @@ class _ReferencesThroughPatch:
         removed whole), is refused outright; a move's source is such a path too.
         Only the strict tracker refuses: the lenient one follows the
         configuration's own references, which the strict one already guards.
+
+        It also refuses, for a set member the base read from the environment
+        (a rewrite at the unknown index), an op that moves or copies from at or
+        above the set's container, and an op that adds or removes an entry of a
+        list on the path above the container
+        (``SET_READ_FROM_THE_ENVIRONMENT_REFUSAL``), and an op at an entry of a
+        list a field made of one reference's text
+        (``LIST_READ_FROM_THE_ENVIRONMENT_REFUSAL``). Decided from the ops'
+        paths and the rewrites the earlier ops left, never from a value, so the
+        answer is the same whatever a client's entry equals.
         """
-        if not self._strict or not self._typed:
+        if not self._strict or op.get("op") not in DOCUMENT_CHANGING_OPS:
+            return
+        if self._typed:
+            pointers = [op.get("path", "")]
+            if op.get("op") == "move":
+                pointers.append(op.get("from", ""))
+            for pointer in pointers:
+                if not isinstance(pointer, str):
+                    continue
+                segments = _path_segments(pointer)
+                for at in self._typed:
+                    if list(at[: len(segments)]) == segments:
+                        raise RuntimePatchDeniedError(
+                            op, TYPED_VALUE_READ_FROM_THE_ENVIRONMENT_REFUSAL
+                        )
+        self._refuse_a_set_moved_or_shifted(op)
+        self._refuse_a_list_entry_written(op)
+
+    def _containers(self) -> List[Tuple[Any, ...]]:
+        """The dump path of the container of each set member's rewrite that
+        stands now, in the dump's keys and list indices."""
+        return [
+            at
+            for ident, at in zip(self._ids, self._where)
+            if ident in self._members and at
+        ]
+
+    def _refuse_a_set_moved_or_shifted(self, op: Dict[str, Any]) -> None:
+        """Refuse ``op`` when it takes the set a member's rewrite names to
+        another place, or moves it to another list index.
+
+        A set member has no position, so its rewrite follows the container
+        (``_containers``), and only where the container stays. A move or copy
+        whose ``from`` is the container or a place above it (the mapping or
+        list that holds it) would put a member, with the loader's mark, where
+        no rewrite names it. An add or remove at an index of a list on the path
+        above the container moves it to another index, as
+        ``_refuse_a_key_read_from_the_environment`` reads for a mapping that
+        holds a key. An append (the ``-`` index) moves nothing.
+        """
+        containers = self._containers()
+        if not containers:
+            return
+        name = op.get("op")
+        pointer = op.get("path", "")
+        source = op.get("from", "")
+        if name in ("move", "copy") and isinstance(source, str):
+            taken = _path_segments(source)
+            for at in containers:
+                if [str(part) for part in at[: len(taken)]] == taken:
+                    raise RuntimePatchDeniedError(
+                        None, SET_READ_FROM_THE_ENVIRONMENT_REFUSAL
+                    )
+        shifting = [pointer] if name in ("add", "remove", "copy") else []
+        if name == "move":
+            shifting = [pointer, source]
+        for shifted in shifting:
+            if not isinstance(shifted, str):
+                continue
+            segments = _path_segments(shifted)
+            if not segments or not _LIST_INDEX.fullmatch(segments[-1]):
+                continue
+            depth = len(segments) - 1
+            for at in containers:
+                if (
+                    depth < len(at)
+                    and isinstance(at[depth], int)
+                    and [str(part) for part in at[:depth]] == segments[:depth]
+                ):
+                    raise RuntimePatchDeniedError(
+                        None, SET_READ_FROM_THE_ENVIRONMENT_REFUSAL
+                    )
+
+    def _refuse_a_list_entry_written(self, op: Dict[str, Any]) -> None:
+        """Refuse ``op`` when its path goes into a list a field made of one
+        string the base read from the environment (``output_formats: ${VAR}``):
+        an add, a replace or a remove at one of its entries, an append included.
+
+        Every entry the field made is part of the variable's value, so the list
+        an op leaves there can be recorded neither as the reference, which would
+        drop the client's entry, nor as the names, which would show the entries
+        the variable gave. Applied, an op at one entry left a list that no
+        longer started with those names, which the record and a test op then
+        read as the names. An op at the list or above it writes the whole list
+        and drops the rewrite instead (``_drop_what_an_op_writes_over``). A move
+        and a copy are refused before any op is followed (check_runtime_ops), so
+        neither reaches this. Decided from the op's path and the rewrites the
+        earlier ops left, never from a value."""
+        pointer = op.get("path", "")
+        if not self._lists or not isinstance(pointer, str):
+            return
+        segments = _path_segments(pointer)
+        for ident, at in zip(self._ids, self._where):
+            if (
+                ident in self._lists
+                and at
+                and len(segments) > len(at)
+                and [str(part) for part in at] == segments[: len(at)]
+            ):
+                raise RuntimePatchDeniedError(
+                    op, LIST_READ_FROM_THE_ENVIRONMENT_REFUSAL
+                )
+
+    def _drop_what_an_op_writes_over(self, op: Dict[str, Any]) -> None:
+        """Drop the rewrite of each set member whose container ``op`` writes at
+        or above: an add, a replace or a remove at the container or at a place
+        above it, or a move's or a copy's target there. The container then
+        holds the client's text, and a rewrite kept would write its reference
+        over a client's entry that equals the value, for a test op and in the
+        session copy. A test op writes nothing.
+
+        The rewrite of a list a field made of one reference's text (``_lists``)
+        is dropped the same way when ``op`` writes at or above the list's place:
+        the list is the client's text then, recorded, compared by a test op and
+        written to the session copy as the client wrote it, whatever names it
+        holds. Kept, the rewrite was recorded as the reference while the client's
+        list started with the variable's names and left any other list as it
+        stood, so a test op refused a right guess and bound a wrong one."""
+        if self.rewrites is None or not (self._members or self._lists):
             return
         if op.get("op") not in DOCUMENT_CHANGING_OPS:
             return
-        pointers = [op.get("path", "")]
-        if op.get("op") == "move":
-            pointers.append(op.get("from", ""))
-        for pointer in pointers:
-            if not isinstance(pointer, str):
-                continue
-            segments = _path_segments(pointer)
-            for at in self._typed:
-                if list(at[: len(segments)]) == segments:
-                    raise RuntimePatchDeniedError(
-                        op, TYPED_VALUE_READ_FROM_THE_ENVIRONMENT_REFUSAL
-                    )
+        pointer = op.get("path", "")
+        if not isinstance(pointer, str):
+            return
+        segments = _path_segments(pointer)
+        written = {
+            ident
+            for ident, at in zip(self._ids, self._where)
+            if (ident in self._members or ident in self._lists)
+            and at
+            and [str(part) for part in at[: len(segments)]] == segments
+        }
+        if not written:
+            return
+        kept = [
+            (rewrite, at, ident)
+            for rewrite, at, ident in zip(self.rewrites, self._where, self._ids)
+            if ident not in written
+        ]
+        self.rewrites = [rewrite for rewrite, _, _ in kept]
+        self._where = [at for _, at, _ in kept]
+        self._ids = [ident for _, _, ident in kept]
 
     def track(self, op: Dict[str, Any]) -> None:
         """Apply ``op``, which applied to the configuration, to the copy with
@@ -1890,6 +2163,7 @@ class _ReferencesThroughPatch:
         return tuple(followed)
 
     def follow(self, op: Dict[str, Any], document: Any) -> None:
+        self._drop_what_an_op_writes_over(op)
         if self.rewrites is None or op.get("op") not in INSERT_OR_DELETE_OPS:
             return
         segments = _path_segments(op.get("path", ""))
@@ -1965,6 +2239,27 @@ LIST_SHIFT_ABOVE_A_KEY_READ_FROM_THE_ENVIRONMENT_REFUSAL = (
     "the path adds or removes an entry of a list that holds a mapping with a "
     "key the profile read from the environment, which would move that mapping "
     "to another index; such a list cannot be patched at an index"
+)
+
+#: The refusal of an op that moves or copies from a set holding a value the
+#: profile read from the environment, or from what holds one, and of an op that
+#: adds or removes an entry of a list above one. A member carries its mark to
+#: the place it is moved to, where no reference names it, and a shifted list
+#: leaves the set at an index nothing follows. It names no value or location.
+SET_READ_FROM_THE_ENVIRONMENT_REFUSAL = (
+    "the path moves or copies a set that holds a value the profile read from "
+    "the environment, or what holds it, or adds or removes an entry of a list "
+    "above one; such a set cannot be followed through a patch there"
+)
+
+#: The refusal of an op at an entry of a list a field made of one string the
+#: profile read from the environment (``output_formats: ${VAR}``), an append
+#: included: every entry is part of the value, so such a list is written only
+#: whole. It names no value or location.
+LIST_READ_FROM_THE_ENVIRONMENT_REFUSAL = (
+    "the path writes an entry of a list made of one value the profile read "
+    "from the environment; every entry is part of that value, so such a list "
+    "can only be replaced or removed whole"
 )
 
 #: The refusal of every op on a profile that reads a key from the environment
@@ -2189,6 +2484,24 @@ def _holds_text(container: Any, segment: Any) -> bool:
     return False
 
 
+def _holds_a_list_made_of(text: Any, container: Any, segment: Any) -> bool:
+    """Whether ``container[segment]`` is a list a field made of the one string
+    ``text`` (``output_formats: ${VAR}``): it starts with the names the field
+    splits ``text`` into (``ash_config.list_made_of``), the test the record and
+    a session copy read such a list by."""
+    if isinstance(container, dict):
+        held = container.get(segment)
+    elif isinstance(container, list) and isinstance(segment, int):
+        held = container[segment] if 0 <= segment < len(container) else None
+    else:
+        return False
+    return (
+        isinstance(text, str)
+        and isinstance(held, (list, tuple))
+        and bool(list_made_of(text, held))
+    )
+
+
 def _escape_pointer_segment(key: str) -> str:
     """Escape a mapping key as an RFC 6901 JSON-Pointer segment (`~` first)."""
     return key.replace("~", "~0").replace("/", "~1")
@@ -2258,21 +2571,39 @@ def apply_runtime_override(
     the one allowed difference: the config with them applied has to be the
     override.
 
-    Both sides are compared as written (record_of_config): where the profile
-    read a key or a value from the environment, the base holds the reference
-    its file wrote, as a test op compares. The override's text at that place
-    is therefore an op whatever it is, unless it is the reference itself, so
+    Both sides are compared as written, as a test op compares them
+    (record_of_config, with ``for_results`` as ``_as_written`` reads it): where
+    the profile read a key or a value from the environment, the base holds the
+    reference its file wrote, and a list a field made of one reference's text
+    (``output_formats: ${VAR}``) holds that reference in place of the names.
+    The override is recorded the same way. One that keeps the base's record (the
+    workspace tools' copy with a client's ``config_overrides`` applied, which
+    ``apply_config_overrides`` gives the base's references, less those under a
+    place an override replaced) holds the same reference wherever the client
+    changed nothing, so such a place makes no op. Recorded on the base's side
+    alone, every place the profile read from the environment differed from the
+    copy's value, and an override of an unrelated key was refused naming that
+    place. An override with no record of its own (``select_profile``'s
+    ``override_yaml``, validated afresh) is its text, so the override's text at
+    such a place is an op whatever it is, unless it is the reference itself, and
     an override holding the value is answered as one holding any other text.
+    Compared as the names, an override holding the variable's names made no op
+    and bound the profile, and one holding others made a ``replace`` the
+    allowlist could refuse.
     """
     from automated_security_helper.config.config_validator import record_of_config
 
-    base_doc = record_of_config(base, base.model_dump(mode="json", by_alias=False))
-    override_doc = override.model_dump(mode="json", by_alias=False)
+    base_doc = record_of_config(
+        base, base.model_dump(mode="json", by_alias=False), for_results=True
+    )
+    override_doc = record_of_config(
+        override, override.model_dump(mode="json", by_alias=False), for_results=True
+    )
     patch_ops = json_patch_between(base_doc, override_doc)
     patched = apply_runtime_patch(base, patch_ops, allowlist=allowlist)
     _, dropped = _without_turn_offs(patch_ops, base, warn=False)
     patched_doc = record_of_config(
-        patched, patched.model_dump(mode="json", by_alias=False)
+        patched, patched.model_dump(mode="json", by_alias=False), for_results=True
     )
     if dropped:
         patched_doc = jsonpatch.apply_patch(patched_doc, dropped, in_place=False)

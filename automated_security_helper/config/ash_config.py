@@ -32,6 +32,7 @@ from typing import (
     Literal,
     NamedTuple,
     Optional,
+    Sequence,
     Set,
     Tuple,
     cast,
@@ -2513,6 +2514,23 @@ def _output_formats_schema(schema: Dict[str, Any]) -> None:
     schema["anyOf"] = [array, array.get("items", {}), {"type": "null"}]
 
 
+def output_format_names(text: str) -> List[str]:
+    """The names ``output_formats`` reads from one string: split at its commas,
+    each stripped, empty ones left out (the spelling --output-formats takes)."""
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def list_made_of(text: str, entries: Sequence[Any]) -> int:
+    """How many of ``entries``, from the first, the field that makes a list of one
+    string (``output_formats``) made of ``text``: the length of that split when
+    ``entries`` starts with it, else 0. Entries after it came from a later step,
+    such as an appending ``--config-overrides``."""
+    names = output_format_names(text)
+    if names and list(entries[: len(names)]) == names:
+        return len(names)
+    return 0
+
+
 #: The variables a builtin reporter's options read when the config leaves the
 #: option unset: s3's bucket_name, cloudwatch-logs' log_group_name and
 #: bedrock-summary-reporter's model_id. A value read this way never goes through
@@ -2674,6 +2692,15 @@ class AshConfig(RedactedSection):
     # after attaching the file's references, to drop every reference of a list
     # the file no longer describes. Once set it stays set.
     _plugin_modules_replaced: bool = PrivateAttr(default=False)
+
+    # The key paths a REPLACING ``--config-overrides`` entry landed on, as
+    # apply_config_overrides resolved them (an appending override is not here),
+    # stamped the way ``_plugin_modules_replaced`` is. The load path reads it
+    # after attaching the file's references, to leave out of the displayed
+    # view and the record each reference and rewrite at or under such a place:
+    # the override's value is there (resolve_config.drop_references_under).
+    # Kept through later applications.
+    _override_replaced_places: Tuple[Tuple[str, ...], ...] = PrivateAttr(default=())
 
     # The dotted field paths this configuration's operator supplied, stamped by
     # apply_config_overrides: the paths the input model was written with (its
@@ -3108,7 +3135,7 @@ class AshConfig(RedactedSection):
         if isinstance(v, ExportFormat):
             return [v]
         if isinstance(v, str):
-            return [part.strip() for part in v.split(",") if part.strip()]
+            return output_format_names(v)
         return v
 
     @field_serializer("output_formats")
@@ -3220,7 +3247,21 @@ class AshConfig(RedactedSection):
         changed after reading it (a relative path taken from the file's
         directory) is refused, naming the variable
         (``environment_record.EnvironmentValueInPath``), and any other string
-        that reads as an ``!ENV`` reference is written quoted. A value read from
+        that reads as an ``!ENV`` reference is written quoted. So is a relative
+        path that a file whose own path came from the environment wrote itself,
+        which is taken from a directory that is part of the value, naming the
+        key path and no variable
+        (``environment_record.EnvironmentDirectoryInPath``): in the client's
+        copy (``env_tags`` False) only where the patch left such a path, so a
+        value the client wrote is written whatever it equals, and in any other
+        copy wherever the path stands. A reference whose list position is unknown
+        is read the same way: in the client's copy at the entry the patch left it,
+        while that entry holds it, so a client's string beside it is written as the
+        client wrote it whatever it equals, and in any other copy at every entry of
+        its list with the shape the load gives its value. A list the field
+        made of one reference's text (``output_formats: ${VAR}``) is written as
+        that reference, which loads back as the list; one that holds an entry a
+        later step appended beside it is refused in the same way. A value read from
         the environment that the dump still holds as text where no reference
         was written is refused too, naming only the variable. Without
         ``as_written`` such a value is written as text, as render_config_file
@@ -3240,7 +3281,23 @@ class AshConfig(RedactedSection):
 
         config_path = Path(config_path)
         if exclude_unset or (as_written and not env_tags):
-            writes_references = as_written and bool(self._environment_references)
+            # The relative paths a file whose own path the environment chose
+            # wrote itself, by the record's rewrites of them (literal_rewrites
+            # gives one for each display-only entry the load keeps): nothing was
+            # read at their places, but the directory they hold is part of the
+            # value that chose that file, so a copy that holds one is refused
+            # below. A client's patch follows each rewrite to the entry an op
+            # moved it to and drops one whose place an op wrote over
+            # (runtime_patch._ReferencesThroughPatch), which the display-only
+            # entries are not.
+            literals = tuple(
+                rewrite
+                for rewrite in (self._written_references or ())
+                if getattr(rewrite, "literal", False)
+            )
+            writes_references = as_written and bool(
+                self._environment_references or literals
+            )
             if is_json_file(config_path):
                 if writes_references:
                     raise ValueError(
@@ -3261,8 +3318,13 @@ class AshConfig(RedactedSection):
             else:
                 data = self.model_dump(by_alias=True, exclude_unset=exclude_unset)
                 if writes_references:
+                    # Imported here: config_validator imports this module.
+                    from automated_security_helper.config.config_validator import (
+                        respelled_from,
+                    )
                     from automated_security_helper.config.environment_record import (
                         record_environment_references,
+                        refuse_a_literal_path_held,
                         written_without_tag,
                     )
 
@@ -3271,6 +3333,27 @@ class AshConfig(RedactedSection):
                         self._environment_references,
                         mark=TaggedReference if env_tags else written_without_tag,
                         whole_only=True,
+                        # A value the field's own validation respelled is
+                        # written as its reference, never as the respelled text.
+                        respelled=respelled_from(self),
+                        # The client's copy holds the client's values: a
+                        # reference whose list position is unknown is read there
+                        # at its own entry alone while that entry holds it, where
+                        # the patch left it, so a string beside it is the
+                        # client's text whatever it equals. Every other copy
+                        # holds none, and reads such a reference into every
+                        # entry of its list with its value's shape.
+                        anywhere=env_tags,
+                    )
+                    refuse_a_literal_path_held(
+                        data,
+                        literals,
+                        self._environment_references,
+                        # The client's copy holds the client's values: a path is
+                        # refused there only at the place the patch left it, so
+                        # a value equal to it is the client's text. Every other
+                        # copy holds none, and is refused wherever it stands.
+                        anywhere=env_tags,
                     )
                     left = first_env_scalar(data)
                     if left is not None:
@@ -3308,12 +3391,16 @@ class AshConfig(RedactedSection):
         if not self._environment_references:
             yield from super().__repr_args__()
             return
+        # Imported here: config_validator imports this module.
+        from automated_security_helper.config.config_validator import respelled_from
         from automated_security_helper.config.environment_record import (
             record_environment_references,
         )
 
         recorded = record_environment_references(
-            self.model_dump(by_alias=True), self._environment_references
+            self.model_dump(by_alias=True),
+            self._environment_references,
+            respelled=respelled_from(self),
         )
         yield from recorded.items()
 
